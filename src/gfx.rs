@@ -1,6 +1,4 @@
-//! Tout le rendu : décor de Marseille, personnages articulés, boss, interface.
-//! Aucune image : uniquement des formes vectorielles avec contours, en deux passes
-//! (silhouette sombre agrandie, puis couleurs par-dessus).
+//! Décors et sprites générés, animations articulées, effets et interface.
 
 use crate::boss::{BState, Boss, Paw, PawMode};
 use crate::game::*;
@@ -11,6 +9,8 @@ use std::f32::consts::{PI, TAU};
 
 #[path = "gfx_futur.rs"]
 mod futur;
+#[path = "intro.rs"]
+mod intro;
 
 type P2 = (f32, f32);
 
@@ -111,9 +111,6 @@ impl Pen {
     fn ell(&self, x: f32, y: f32, rx: f32, ry: f32, c: Color) {
         draw_ellipse(x, y, rx + self.grow(), ry + self.grow(), 0.0, self.col(c));
     }
-    fn rell(&self, x: f32, y: f32, rx: f32, ry: f32, rot: f32, c: Color) {
-        draw_ellipse(x, y, rx + self.grow(), ry + self.grow(), rot, self.col(c));
-    }
     fn line(&self, a: P2, b: P2, w: f32, c: Color) {
         cap(a, b, w + 2.0 * self.grow(), self.col(c));
     }
@@ -183,203 +180,62 @@ impl Txt<'_> {
 
 // ---------------------------------------------------------------- décor
 
-/// Fond en parallaxe : ciel, rade, Bonne Mère, immeubles, barques du port.
-fn background(cam: f32, time: f32, dusk: f32) {
-    let top = mix(rgb(52, 132, 228), rgb(46, 20, 62), dusk);
-    let mid = mix(rgb(150, 205, 245), rgb(190, 70, 80), dusk);
-    let bot = mix(rgb(255, 232, 190), rgb(250, 150, 60), dusk);
-    for i in 0..64 {
-        let t = i as f32 / 63.0;
-        let c = if t < 0.6 { mix(top, mid, t / 0.6) } else { mix(mid, bot, (t - 0.6) / 0.4) };
-        r(0.0, i as f32 * 3.0, VW, 3.2, c);
-    }
-    // Soleil et halo.
-    let (sx, sy) = (392.0, 46.0 + dusk * 70.0);
-    for i in 0..7 {
-        draw_circle(sx, sy, 46.0 - i as f32 * 4.5, Color::new(1.0, 0.95, 0.7, 0.045));
-    }
-    draw_circle(sx, sy, 15.0, mix(rgb(255, 247, 210), rgb(255, 190, 110), dusk));
-    draw_circle(sx - 3.0, sy - 3.0, 9.0, Color::new(1.0, 1.0, 0.95, 0.5));
-    // Nuages.
-    let cloud = mix(rgb(255, 255, 255), rgb(255, 170, 150), dusk);
-    for i in 0..6 {
-        let x = (i as f32 * 120.0 + 30.0 - cam * 0.03 - time * 2.5).rem_euclid(VW + 160.0) - 80.0;
-        let y = 24.0 + (hash(i) % 46) as f32;
-        let s = 0.7 + (hash(i * 3) % 60) as f32 / 100.0;
-        for (dx, dy, rx, ry) in [(0.0, 0.0, 26.0, 7.0), (-14.0, -4.0, 13.0, 7.0), (4.0, -8.0, 15.0, 9.0), (18.0, -3.0, 12.0, 6.0)] {
-            draw_ellipse(x + dx * s, y + dy * s + 1.5, rx * s, ry * s, 0.0, Color::new(cloud.r * 0.8, cloud.g * 0.82, cloud.b * 0.9, 0.5));
-            draw_ellipse(x + dx * s, y + dy * s, rx * s, ry * s * 0.9, 0.0, Color::new(cloud.r, cloud.g, cloud.b, 0.85));
-        }
-    }
-    // La rade.
-    let sea_a = mix(rgb(70, 150, 210), rgb(120, 70, 110), dusk);
-    let sea_b = mix(rgb(35, 105, 180), rgb(50, 40, 100), dusk);
-    for i in 0..30 {
-        r(0.0, 150.0 + i as f32 * 4.0, VW, 4.2, mix(sea_a, sea_b, i as f32 / 29.0));
-    }
-    for i in 0..26 {
-        let x = (i as f32 * 41.0 + time * (4.0 + (i % 3) as f32 * 2.0)).rem_euclid(VW + 40.0) - 20.0;
-        let y = 153.0 + (hash(i) % 30) as f32;
-        let w = 5.0 + (hash(i * 5) % 12) as f32;
-        r(x, y, w, 0.7, Color::new(1.0, 1.0, 1.0, 0.25 + 0.2 * (time * 2.0 + i as f32).sin()));
-    }
-    // Reflet du soleil.
-    for i in 0..10 {
-        let w = 8.0 + i as f32 * 3.0 + (time * 3.0 + i as f32).sin() * 3.0;
-        r(sx - w / 2.0, 152.0 + i as f32 * 3.0, w, 1.0, Color::new(1.0, 0.95, 0.75, 0.28));
-    }
-    // Îles du Frioul et château d'If.
-    let ix = 110.0 - cam * 0.04;
-    let rock = mix(rgb(200, 190, 170), rgb(110, 70, 90), dusk);
-    draw_ellipse(ix + 60.0, 152.0, 60.0, 5.0, 0.0, shade(rock, 0.92));
-    draw_ellipse(ix, 152.0, 34.0, 6.0, 0.0, rock);
-    r(ix - 9.0, 141.0, 18.0, 8.0, shade(rock, 1.06));
-    r(ix - 12.0, 138.0, 5.0, 11.0, shade(rock, 1.1));
-    r(ix + 7.0, 138.0, 5.0, 11.0, shade(rock, 1.1));
-    r(ix - 9.0, 144.0, 18.0, 0.8, shade(rock, 0.8));
-    // La colline et Notre-Dame de la Garde.
-    let hx = 330.0 - cam * 0.08;
-    let hill = mix(rgb(118, 150, 118), rgb(80, 50, 80), dusk);
-    draw_ellipse(hx, 190.0, 180.0, 66.0, 0.0, hill);
-    draw_ellipse(hx - 60.0, 196.0, 110.0, 44.0, 0.0, shade(hill, 1.1));
-    for i in 0..40 {
-        let a = (hash(i * 11) % 1000) as f32 / 1000.0;
-        let b = (hash(i * 17) % 1000) as f32 / 1000.0;
-        let (tx, ty) = (hx - 150.0 + a * 300.0, 150.0 + b * 40.0);
-        if ((tx - hx) / 180.0).powi(2) + ((ty - 190.0) / 66.0).powi(2) < 0.9 {
-            draw_ellipse(tx, ty, 4.0, 2.6, 0.0, shade(hill, 0.84));
-        }
-    }
-    let stone = mix(rgb(238, 226, 200), rgb(190, 120, 110), dusk);
-    r(hx - 20.0, 120.0, 36.0, 8.0, shade(stone, 0.9));
-    r(hx - 17.0, 110.0, 30.0, 11.0, stone);
-    for i in 0..3 {
-        r(hx - 17.0, 112.5 + i as f32 * 3.0, 30.0, 0.9, shade(stone, 0.78));
-    }
-    draw_ellipse(hx - 9.0, 110.0, 6.0, 5.0, 0.0, shade(stone, 0.95));
-    r(hx + 2.0, 92.0, 9.0, 20.0, stone);
-    for i in 0..5 {
-        r(hx + 2.0, 94.0 + i as f32 * 3.6, 9.0, 0.9, shade(stone, 0.78));
-    }
-    r(hx + 4.5, 95.5, 1.6, 3.5, shade(stone, 0.55));
-    r(hx + 7.0, 95.5, 1.6, 3.5, shade(stone, 0.55));
-    tri((hx + 1.0, 92.0), (hx + 12.0, 92.0), (hx + 6.5, 87.0), shade(stone, 0.92));
-    draw_circle(hx + 6.5, 82.0, 4.5, Color::new(1.0, 0.85, 0.3, 0.25));
-    r(hx + 5.6, 80.0, 1.8, 8.0, rgb(250, 205, 60));
-    draw_circle(hx + 6.5, 79.3, 1.5, rgb(255, 220, 90));
-    // Voile atmosphérique sur les lointains.
-    r(0.0, 0.0, VW, 215.0, Color::new(bot.r, bot.g, bot.b, 0.10));
-
-    buildings(cam, dusk);
-
-    // Barques (pointus) et leurs mâts.
-    let off = cam * 0.55;
-    let i0 = (off / 76.0).floor() as i32 - 1;
-    for i in i0..i0 + 9 {
-        let x = i as f32 * 76.0 - off + (hash(i) % 20) as f32;
-        let bob = (time * 1.5 + i as f32).sin() * 1.2;
-        let tilt = (time * 1.1 + i as f32 * 2.0).sin() * 0.03;
-        let mh = 36.0 + (hash(i * 5) % 28) as f32;
-        let hc = [rgb(205, 58, 50), rgb(245, 245, 235), rgb(45, 105, 185), rgb(60, 150, 120)][(hash(i * 9) % 4) as usize];
-        push(x, 234.0 + bob, tilt, 1.0);
-        r(-0.8, -mh, 1.6, mh, rgb(92, 72, 60));
-        draw_line(0.0, -mh + 1.0, 16.0, -2.0, 0.5, rgba(60, 50, 50, 200));
-        draw_line(0.0, -mh + 1.0, -15.0, -2.0, 0.5, rgba(60, 50, 50, 200));
-        tri((0.8, -mh + 2.0), (0.8, -mh + 7.0), (7.0, -mh + 4.5), rgb(215, 40, 45));
-        tri((-17.0, -4.0), (17.0, -4.0), (13.0, 3.0), hc);
-        tri((-17.0, -4.0), (13.0, 3.0), (-13.0, 3.0), hc);
-        tri((17.0, -4.0), (21.0, -6.5), (15.0, -1.0), hc);
-        r(-17.0, -4.6, 34.5, 1.3, rgb(250, 250, 240));
-        r(-13.0, 1.6, 26.0, 1.4, shade(hc, 0.72));
-        r(-6.0, -8.0, 9.0, 3.6, rgb(240, 235, 220));
-        r(-4.5, -7.2, 2.0, 1.6, rgb(70, 90, 120));
-        r(-1.5, -7.2, 2.0, 1.6, rgb(70, 90, 120));
-        pop();
-    }
-    // L'eau du port au premier plan.
-    let w_a = mix(rgb(40, 118, 190), rgb(60, 50, 110), dusk);
-    let w_b = mix(rgb(20, 70, 140), rgb(30, 25, 70), dusk);
-    for i in 0..10 {
-        r(0.0, 235.0 + i as f32 * 4.0, VW, 4.2, mix(w_a, w_b, i as f32 / 9.0));
-    }
-    for i in 0..22 {
-        let ph = time * 1.6 + i as f32 * 1.7;
-        let x = (i as f32 * 37.0 - cam * 0.8 + ph.sin() * 6.0).rem_euclid(VW + 30.0) - 15.0;
-        let y = 238.0 + (hash(i * 13) % 30) as f32;
-        let w = 8.0 + (hash(i * 7) % 12) as f32;
-        r(x, y, w, 0.8, Color::new(1.0, 1.0, 1.0, 0.22 + 0.14 * ph.cos()));
-        r(x + 2.0, y + 1.2, w * 0.6, 0.6, Color::new(0.0, 0.1, 0.3, 0.2));
-    }
+pub struct Art {
+    backgrounds: [Texture2D; 2],
+    sprites: Texture2D,
+    heroes: Texture2D,
+    luc: Texture2D,
+    intro: intro::Art,
+    acab: Texture2D,
+    camille: Texture2D,
+    walls: Texture2D,
 }
 
-/// Façades du Vieux-Port : volets, balcons, corniches, toits de tuiles.
-fn buildings(cam: f32, dusk: f32) {
-    let pal = [rgb(240, 204, 146), rgb(234, 174, 124), rgb(246, 226, 176), rgb(224, 154, 114), rgb(242, 196, 166), rgb(230, 214, 190)];
-    let shut = [rgb(70, 132, 152), rgb(92, 142, 96), rgb(165, 84, 62), rgb(60, 96, 150)];
-    let tint = |c: Color| mix(c, rgb(150, 70, 90), dusk * 0.45);
-    let off = cam * 0.3;
-    let i0 = (off / 46.0).floor() as i32 - 1;
-    for i in i0..i0 + 13 {
-        let x = i as f32 * 46.0 - off;
-        let hg = 54.0 + (hash(i) % 46) as f32;
-        let y0 = 202.0 - hg;
-        let wall = tint(pal[(hash(i * 7) % 6) as usize]);
-        let sc = tint(shut[(hash(i * 3) % 4) as usize]);
-        let w = 44.0;
-        r(x, y0, w, hg + 50.0, wall);
-        r(x, y0, 3.0, hg + 50.0, shade(wall, 1.06));
-        r(x + w - 4.0, y0, 4.0, hg + 50.0, shade(wall, 0.86));
-        // Toit de tuiles, génoise et cheminée.
-        let roof = tint(rgb(196, 98, 66));
-        r(x - 1.5, y0 - 5.0, w + 3.0, 5.0, roof);
-        for k in 0..12 {
-            r(x - 1.0 + k as f32 * 3.9, y0 - 5.0, 0.7, 5.0, shade(roof, 0.78));
+impl Art {
+    pub fn load() -> Self {
+        let png = |bytes: &[u8]| {
+            let texture = Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png));
+            texture.set_filter(FilterMode::Linear);
+            texture
+        };
+        Self {
+            intro: intro::Art::load(png),
+            backgrounds: [png(include_bytes!("../assets/port.png")), png(include_bytes!("../assets/futur.png"))],
+            walls: png(include_bytes!("../assets/murs.png")),
+            sprites: png(include_bytes!("../assets/ennemis.png")),
+            camille: png(include_bytes!("../assets/camille.png")),
+            acab: png(include_bytes!("../assets/acab.png")),
+            heroes: png(include_bytes!("../assets/heros.png")),
+            luc: png(include_bytes!("../assets/luc.png")),
         }
-        r(x - 1.5, y0 - 5.6, w + 3.0, 1.0, shade(roof, 1.15));
-        r(x - 1.5, y0, w + 3.0, 1.4, shade(wall, 0.7));
-        if hash(i * 23) % 2 == 0 {
-            let cx = x + 6.0 + (hash(i * 29) % 26) as f32;
-            r(cx, y0 - 12.0, 5.0, 8.0, shade(wall, 0.92));
-            r(cx - 0.8, y0 - 13.0, 6.6, 1.6, shade(roof, 0.9));
-        }
-        // Fenêtres.
-        let balcony = hash(i * 31) % 3 == 0;
-        let mut wy = y0 + 8.0;
-        let mut floor = 0;
-        while wy < 196.0 {
-            r(x, wy + 12.5, w - 4.0, 0.8, shade(wall, 0.88));
-            for k in 0..3 {
-                let wx = x + 6.0 + k as f32 * 12.5;
-                let closed = hash(i * 131 + floor * 17 + k) % 6 == 0;
-                r(wx - 0.8, wy - 0.8, 7.6, 11.6, shade(wall, 1.12));
-                if closed {
-                    r(wx, wy, 6.0, 10.0, sc);
-                    for l in 0..5 {
-                        r(wx, wy + 1.0 + l as f32 * 2.0, 6.0, 0.6, shade(sc, 0.75));
-                    }
-                    r(wx + 2.8, wy, 0.5, 10.0, shade(sc, 0.6));
-                } else {
-                    r(wx, wy, 6.0, 10.0, mix(rgb(52, 66, 92), rgb(250, 200, 110), dusk * (hash(i * 53 + floor * 7 + k) % 2) as f32 * 0.8));
-                    tri((wx, wy + 6.0), (wx + 4.0, wy), (wx, wy), Color::new(1.0, 1.0, 1.0, 0.16));
-                    r(wx + 2.75, wy, 0.5, 10.0, shade(wall, 1.1));
-                    r(wx, wy + 4.8, 6.0, 0.5, shade(wall, 1.1));
-                    // Volets ouverts de chaque côté.
-                    r(wx - 2.6, wy, 2.4, 10.0, sc);
-                    r(wx + 6.2, wy, 2.4, 10.0, sc);
-                    r(wx - 2.6, wy, 0.6, 10.0, shade(sc, 0.72));
-                    r(wx + 8.0, wy, 0.6, 10.0, shade(sc, 0.72));
-                }
-                if balcony && floor % 2 == 1 {
-                    r(wx - 3.0, wy + 10.0, 12.0, 1.0, rgb(50, 52, 60));
-                    r(wx - 3.0, wy + 5.5, 12.0, 0.6, rgb(50, 52, 60));
-                    for l in 0..5 {
-                        r(wx - 3.0 + l as f32 * 2.85, wy + 5.5, 0.5, 4.6, rgb(50, 52, 60));
-                    }
-                }
-            }
-            wy += 17.0;
-            floor += 1;
-        }
+    }
+
+    fn background(&self, cam: f32, futur: bool, dusk: f32, alert: f32) {
+        // Marge pour le roulis et défilement lent jusqu'à l'arène.
+        let x = -10.0 - 120.0 * (cam / (ARENA_COL as f32 * TILE)).clamp(0.0, 1.0);
+        let tint = mix(rgb(207, 212, 225), rgb(142, 106, 154), dusk);
+        draw_texture_ex(&self.backgrounds[futur as usize], x, -12.0, mix(tint, rgb(255, 96, 100), alert),
+            DrawTextureParams { dest_size: Some(vec2(VW + 140.0, VH + 24.0)), ..Default::default() });
+    }
+
+    fn wall(&self, c: i32, row: i32, futur: bool) {
+        // Chaque matériau occupe quatre colonnes sur deux rangées.
+        let u = c.rem_euclid(4) as f32 * 128.0;
+        let v = (row % 2 + if futur { 2 } else { 0 }) as f32 * 128.0;
+        draw_texture_ex(&self.walls, c as f32 * TILE, row as f32 * TILE, WHITE, DrawTextureParams {
+            source: Some(Rect::new(u, v, 128.0, 128.0)),
+            dest_size: Some(vec2(TILE, TILE)),
+            ..Default::default()
+        });
+    }
+
+    // Cases de 256 px, centrées sur les pieds, avec 240 px utiles sur le grand axe.
+    fn sprite(&self, index: usize, x: f32, bottom: f32, size: f32, flip: bool, tint: Color) {
+        let side = size * 256.0 / 240.0;
+        let src = Rect::new((index % 4 * 256) as f32, (index / 4 * 256) as f32, 256.0, 256.0);
+        draw_texture_ex(&self.sprites, x - side * 0.5, bottom - side, tint, DrawTextureParams {
+            source: Some(src), dest_size: Some(vec2(side, side)), flip_x: flip, ..Default::default()
+        });
     }
 }
 
@@ -388,10 +244,8 @@ fn depth(lv: &Level, c: i32, row: i32) -> i32 {
     (1..10).find(|&k| !matches!(lv.get(c, row - k), Tile::Solid | Tile::Top)).unwrap_or(10)
 }
 
-fn tiles(lv: &Level, cam: f32) {
+fn tiles(art: &Art, lv: &Level, cam: f32) {
     let c0 = (cam / TILE).floor() as i32 - 1;
-    let stone = rgb(190, 160, 120);
-    let joint = rgb(138, 110, 82);
     for c in c0..c0 + 33 {
         // Deux rangées de plus sous l'écran, pour les secousses de caméra.
         for row in 0..ROWS as i32 + 2 {
@@ -400,7 +254,7 @@ fn tiles(lv: &Level, cam: f32) {
             match lv.get(c, row.min(ROWS as i32 - 1)) {
                 Tile::Empty => {}
                 Tile::Top if row < ROWS as i32 => {
-                    r(x, y, TILE, TILE, stone);
+                    art.wall(c, row, false);
                     // Dalle de quai en pierre claire, avec son rebord.
                     r(x, y, TILE, 5.5, rgb(228, 212, 182));
                     r(x, y, TILE, 1.2, rgb(252, 244, 222));
@@ -413,7 +267,6 @@ fn tiles(lv: &Level, cam: f32) {
                     if h % 5 == 0 {
                         r(x + 4.0 + (h % 7) as f32, y + 2.2, 2.0, 0.6, rgb(200, 184, 156));
                     }
-                    r(x + if row % 2 == 0 { 4.0 } else { 12.0 }, y + 8.5, 0.8, 7.5, joint);
                     // Bords verticaux exposés.
                     if !matches!(lv.get(c - 1, row), Tile::Solid | Tile::Top) {
                         r(x, y, 1.2, TILE, rgb(240, 226, 198));
@@ -426,20 +279,7 @@ fn tiles(lv: &Level, cam: f32) {
                     if c < 0 || c >= COLS as i32 {
                         continue;
                     }
-                    let k = 1.0 - (h % 9) as f32 * 0.012;
-                    r(x, y, TILE, TILE, shade(stone, k));
-                    // Deux assises de pierre par tuile, joints décalés, relief léger.
-                    for half in 0..2 {
-                        let yy = y + half as f32 * 8.0;
-                        let o = if (row * 2 + half) % 2 == 0 { 4.0 } else { 12.0 };
-                        r(x, yy, TILE, 0.8, shade(stone, 1.12));
-                        r(x, yy + 7.2, TILE, 0.8, joint);
-                        r(x + o, yy, 0.8, 7.6, joint);
-                        r(x + o + 0.8, yy + 0.8, 0.6, 6.4, shade(stone, 1.1));
-                    }
-                    if h % 11 == 0 {
-                        r(x + 3.0 + (h % 8) as f32, y + 3.0, 2.5, 1.2, shade(stone, 0.88));
-                    }
+                    art.wall(c, row, false);
                     let d = depth(lv, c, row.min(ROWS as i32 - 1)) + (row - ROWS as i32 + 1).max(0);
                     r(x, y, TILE, TILE, Color::new(0.1, 0.05, 0.1, (d as f32 * 0.035).min(0.4)));
                     if !matches!(lv.get(c - 1, row), Tile::Solid | Tile::Top) {
@@ -522,8 +362,9 @@ fn decos(lv: &Level, cam: f32, time: f32, dusk: f32) {
         }
     }
     for &(x, y, _) in &lv.signs {
-        r(x - 1.8, y - 30.0, 3.6, 30.0, OUT);
-        r(x - 1.2, y - 30.0, 2.4, 30.0, rgb(120, 88, 64));
+        r(x - 1.8, y - 52.0, 3.6, 52.0, OUT);
+        r(x - 1.2, y - 52.0, 2.4, 52.0, rgb(120, 88, 64));
+        let y = y - 22.0;
         r(x - 37.0, y - 45.0, 74.0, 18.0, OUT);
         r(x - 36.0, y - 44.0, 72.0, 16.0, rgb(244, 240, 228));
         r(x - 34.5, y - 42.5, 69.0, 13.0, rgb(34, 82, 160));
@@ -566,6 +407,33 @@ fn weapon_icon(w: Weapon, x: f32, y: f32) {
     }
 }
 
+fn cannabis_leaf(x: f32, y: f32, time: f32) {
+    // Sept folioles dentées partent du même point, en haut de la tige.
+    push(x, y + 3.2, 0.09 * (time * 2.8 + x).sin(), 1.0);
+    outlined(0.55, false, |p| {
+        p.line((0.0, 0.0), (-0.4, 4.3), 1.1, rgb(142, 223, 52));
+        for i in -3i32..=3 {
+            let (len, width) = [(12.6, 2.0), (11.4, 1.8), (9.5, 1.6), (6.6, 1.3)][i.unsigned_abs() as usize];
+            push(0.0, 0.0, i as f32 * 0.64, 1.0);
+            let spine = (0.0, -len * 0.43);
+            for (side, color) in [(-1.0, rgb(127, 238, 50)), (1.0, rgb(17, 166, 56))] {
+                let mut prev = (0.0, 0.0);
+                for (u, w) in [(0.36, 1.0), (0.38, 0.61), (0.60, 0.94), (0.59, 0.53),
+                               (0.79, 0.65), (0.75, 0.32), (1.0, 0.0)] {
+                    let pt = (side * (width + p.grow()) * w, -(len + p.grow()) * u);
+                    tri(spine, prev, pt, p.col(color));
+                    prev = pt;
+                }
+            }
+            if p.fill() {
+                tri((-0.31, 0.0), (0.0, -len * 0.84), (0.31, 0.0), rgb(215, 255, 104));
+            }
+            pop();
+        }
+    });
+    pop();
+}
+
 fn pick_icon(kind: PickKind, x: f32, y: f32, time: f32) {
     match kind {
         PickKind::Olive => outlined(0.6, false, |p| {
@@ -576,21 +444,7 @@ fn pick_icon(kind: PickKind, x: f32, y: f32, time: f32) {
                 cap((x, y - 4.0), (x + 1.2, y - 5.6), 0.6, rgb(90, 70, 40));
             }
         }),
-        PickKind::Joint => {
-            outlined(0.6, false, |p| {
-                p.line((x - 5.5, y + 3.0), (x + 4.5, y - 2.6), 2.6, rgb(250, 250, 240));
-                if p.fill() {
-                    cap((x - 5.5, y + 3.0), (x - 3.4, y + 1.8), 2.6, rgb(226, 196, 146));
-                    draw_circle(x + 5.0, y - 2.9, 1.5, rgb(255, 120, 30));
-                    draw_circle(x + 5.2, y - 3.0, 0.7, rgb(255, 230, 120));
-                }
-            });
-            for i in 0..4 {
-                let u = (time * 0.7 + i as f32 * 0.25).fract();
-                let sx = x + 6.0 + (time * 3.0 + i as f32 * 2.0).sin() * 2.0 * u;
-                draw_circle(sx, y - 4.0 - u * 13.0, 1.0 + u * 2.2, Color::new(0.9, 0.95, 0.9, 0.5 * (1.0 - u)));
-            }
-        }
+        PickKind::Fumette => cannabis_leaf(x, y, time),
         PickKind::Bouteille => outlined(0.6, false, |p| {
             p.rect(x - 3.0, y - 3.0, 6.0, 10.0, rgb(40, 132, 72));
             p.rect(x - 1.2, y - 8.0, 2.4, 6.0, rgb(40, 132, 72));
@@ -741,32 +595,63 @@ fn pickups(g: &Game) {
 
 // ---------------------------------------------------------------- personnages
 
-/// Inscription du tee-shirt, tracée au trait et centrée en x (u = largeur d'une lettre).
-fn tee_logo(text: &str, x: f32, y: f32, u: f32, col: Color) {
-    let n = text.chars().count() as f32;
-    let left = x - ((n - 1.0) * 1.36 + 1.0) * u / 2.0;
-    for (i, ch) in text.chars().enumerate() {
-        let l: &[(f32, f32)] = match ch {
-            'G' => &[(1.0, 0.2), (0.55, 0.0), (0.0, 0.4), (0.0, 1.2), (0.5, 1.6), (1.0, 1.35), (1.0, 0.85), (0.55, 0.85)],
-            'O' => &[(0.5, 0.0), (0.0, 0.4), (0.0, 1.2), (0.5, 1.6), (1.0, 1.2), (1.0, 0.4), (0.5, 0.0)],
-            'P' => &[(0.0, 1.6), (0.0, 0.0), (0.7, 0.0), (1.0, 0.25), (1.0, 0.6), (0.7, 0.85), (0.0, 0.85)],
-            'A' => &[(0.0, 1.6), (0.5, 0.0), (1.0, 1.6), (0.78, 1.05), (0.22, 1.05)],
-            'L' => &[(0.0, 0.0), (0.0, 1.6), (1.0, 1.6)],
-            'U' => &[(0.0, 0.0), (0.0, 1.2), (0.5, 1.6), (1.0, 1.2), (1.0, 0.0)],
-            'C' => &[(1.0, 0.25), (0.55, 0.0), (0.0, 0.4), (0.0, 1.2), (0.5, 1.6), (1.0, 1.35)],
-            _ => &[],
+// Le G suit l'inclinaison du buste et reste lisible quand le joueur se retourne.
+fn monogram_g(x: f32, y: f32, height: f32, angle: f32, aspect: f32) {
+    push(x, y, angle, aspect);
+    push_scale(height * 0.5);
+    let edge = |a: f32, d: f32| (a.cos() * d, a.sin() * d);
+    for i in 0..28 {
+        let a = i as f32 * 0.2;
+        tri(edge(a, 1.0), edge(a + 0.2, 1.0), edge(a, 0.56), BLACK);
+        tri(edge(a + 0.2, 1.0), edge(a + 0.2, 0.56), edge(a, 0.56), BLACK);
+    }
+    r(0.0, -0.10, 1.0, 0.35, BLACK);
+    r(0.58, 0.0, 0.42, 0.67, BLACK);
+    pop();
+    pop();
+}
+
+// Les deux personnages partagent les baskets de la première planche.
+fn hero_part(art: &Art, hero: Hero, col: usize, left: bool) -> (&Texture2D, Rect) {
+    if hero == Hero::Luc && col != 3 {
+        let src = match col {
+            0 if left => Rect::new(555.0, 6.0, 472.0, 856.0),
+            0 => Rect::new(32.0, 6.0, 469.0, 860.0),
+            1 => Rect::new(1075.0, 96.0, 366.0, 755.0),
+            _ => Rect::new(1485.0, 100.0, 276.0, 761.0),
         };
-        let x0 = left + i as f32 * u * 1.36;
-        for w in l.windows(2) {
-            cap((x0 + w[0].0 * u, y + w[0].1 * u), (x0 + w[1].0 * u, y + w[1].1 * u), u * 0.3, col);
-        }
+        (&art.luc, src)
+    } else {
+        (&art.heroes, Rect::new(col as f32 * 192.0 + 0.5, 0.5, 191.0, 319.0))
     }
 }
 
-/// Échelle d'affichage de Gopal par rapport à son squelette de base.
+// La bande extérieure suit le genou sans coupure, même pendant les figures.
+fn gopal_trousers(hip: P2, knee: P2, ankle: P2, near: bool) {
+    let yellow = if near { rgb(255, 203, 15) } else { rgb(220, 147, 9) };
+    let fold = if near { rgb(199, 116, 5) } else { rgb(159, 83, 7) };
+    let calf = lerp2(knee, ankle, 0.55);
+    let (x, y) = (ankle.0 - 0.25, ankle.1 - 1.05);
+    outlined(0.26, false, |q| {
+        q.line(hip, knee, 5.6, yellow);
+        q.line(knee, calf, 5.0, yellow);
+        q.ell(x, y, 3.1, 1.45, yellow);
+    });
+    // Plis du tissu au genou et au-dessus de la basket.
+    tri((hip.0 + 0.75, hip.1), (hip.0 + 1.55, hip.1),
+        (knee.0 + 0.5, knee.1 - 1.2), fold);
+    tri((knee.0 + 2.4, knee.1 - 0.7), (knee.0 + 1.7, knee.1 + 0.6),
+        (knee.0 - 1.6, knee.1 + 1.1), fold);
+    tri((x - 2.7, y + 0.3), (x + 1.8, y - 0.9), (x + 2.7, y + 0.2), fold);
+    tri((x + 1.3, y - 0.2), (x + 2.5, y + 0.5), (x - 1.2, y + 1.1), fold);
+    if near {
+        let seam = (knee.0 - 0.75, knee.1);
+        cap((hip.0 - 1.3, hip.1), seam, 1.1, BLACK);
+        cap(seam, (x - 1.0, y + 0.74), 1.1, BLACK);
+    }
+}
 
-/// Dessine Gopal, ou Luc la Quenelle (`luc`) : même squelette, autre tenue.
-fn gopal(p: &Player, time: f32, luc: bool) {
+fn player(art: &Art, p: &Player, time: f32) {
     if p.b.on_ground {
         draw_ellipse(p.b.cx(), p.b.bottom() + 0.5, if p.crouch { 21.0 } else { 10.5 }, 2.0, 0.0, Color::new(0.0, 0.0, 0.0, 0.25));
     }
@@ -776,20 +661,9 @@ fn gopal(p: &Player, time: f32, luc: bool) {
     let (rot, body_rot, deck) = p.rots();
     let prone = p.crouch;
     let skin = rgb(228, 172, 128);
-    let skin_d = rgb(196, 140, 100);
-    // Pantalon noir, tee-shirt jaune, cheveux blonds aux épaules.
-    // Luc : jean bleu, tee-shirt rouge, cheveux bruns courts.
-    let pick = |a: Color, b: Color| if luc { b } else { a };
-    let jean = pick(rgb(40, 38, 48), rgb(58, 84, 150));
-    let jean_d = pick(rgb(24, 22, 30), rgb(42, 60, 112));
-    let tee = pick(rgb(250, 208, 40), rgb(222, 52, 56));
-    let tee_d = pick(rgb(214, 168, 24), rgb(176, 34, 42));
-    let tee_l = pick(rgb(255, 232, 120), rgb(250, 120, 110));
-    let ink = pick(rgb(22, 20, 26), rgb(250, 246, 236));
-    let blond = pick(rgb(244, 214, 110), rgb(96, 62, 38));
-    let blond_d = pick(rgb(206, 166, 66), rgb(66, 42, 26));
-    let blond_l = pick(rgb(255, 238, 170), rgb(140, 98, 64));
-    let long = !luc;
+    let witch = p.hero == Hero::Sony;
+    let tracksuit = p.hero == Hero::Luc;
+    let tee = if tracksuit { rgb(36, 34, 41) } else { rgb(250, 208, 40) };
     let gun = match p.weapon {
         Weapon::Olive => rgb(84, 108, 60),
         Weapon::Pastis => rgb(240, 200, 50),
@@ -802,116 +676,107 @@ fn gopal(p: &Player, time: f32, luc: bool) {
     push(p.b.cx(), p.b.bottom() - if prone { 6.5 } else { 17.0 }, rot * p.face, p.face);
     push(0.0, 17.0, 0.0, 1.0);
     push_scale(GS);
-    let lift = if p.scooter { 4.0 } else { 0.0 };
-    if p.scooter {
+    let lift = if p.scooter && !p.flying { 4.0 } else { 0.0 };
+    if p.scooter && !p.flying {
         scooter(deck, p.dist * 0.5);
     }
     push(0.0, -lift - 9.0, body_rot, 1.0);
     push(0.0, 9.0, 0.0, 1.0);
 
-    // Pose : course, saut, accroupi, trottinette, repos.
-    let (f1, f2, hip_y, lean): (P2, P2, f32, f32) = p.pose(time);
+    let (near, far, hip_y, lean) = p.pose(time);
     let hip = (0.0, hip_y);
-    let sh = (lean, hip_y - 9.2);
-    let head = if prone { (sh.0 - 2.2, sh.1 - 3.4) } else { (lean + 0.8, sh.1 - 5.0) };
+    // Le buste gauche de Luc est déjà orienté. Annuler le miroir pour garder le L lisible.
+    let part = |col: usize, x: f32, y: f32, w: f32, h: f32, tint: Color| {
+        let flip_x = tracksuit && col == 0 && p.face < 0.0;
+        let (tex, src) = hero_part(art, p.hero, col, flip_x);
+        draw_texture_ex(tex, x, y, tint, DrawTextureParams {
+            source: Some(src), dest_size: Some(vec2(w, h)), flip_x, ..Default::default()
+        });
+    };
+    let leg = |foot: P2, foreground: bool| {
+        let tint = if foreground { WHITE } else { rgb(160, 165, 185) };
+        let ankle = (foot.0, foot.1 - 1.4);
+        let knee = ik(hip, ankle, 5.8, 5.8, -1.0);
+        if tracksuit {
+            let segment = |col: usize, a: P2, b: P2, width: f32| {
+                let v = vec2(b.0 - a.0, b.1 - a.1);
+                push(a.0, a.1, (-v.x).atan2(v.y), 1.0);
+                part(col, -width * 0.5, -1.1, width, v.length() + 2.0, tint);
+                pop();
+            };
+            segment(2, knee, ankle, 3.2);
+            segment(1, hip, knee, 4.2);
+        } else {
+            gopal_trousers(hip, knee, ankle, foreground);
+        }
+        let tilt = (-foot.1 * 0.18).min(1.0) * (0.5 - foot.0 * 0.09);
+        push(ankle.0, ankle.1, tilt, 1.0);
+        part(3, -1.6, -1.3, 5.6, 2.7, tint);
+        pop();
+    };
+    if witch {
+        art.intro.sony.player(p, time);
+    } else {
+        leg(far, false);
+        leg(near, true);
+    }
     // Visée dans le repère du corps ; le bout du canon est à GUN_REACH de l'épaule (voir `Player::muzzle`).
     let (ax, ay) = p.body_aim();
     let kick = if p.muzzle > 0.0 { 1.4 } else { 0.0 };
     let anchor = Player::arm_anchor(hip_y, lean);
     let hand = (anchor.0 + ax * (GUN_REACH - 9.0 - kick), anchor.1 + ay * (GUN_REACH - 9.0 - kick));
-    let elbow = ik(anchor, hand, 4.2, 4.2, 1.0);
-    let grip = (hand.0 + ax * 3.5, hand.1 + ay * 3.5);
+    let shoulder = (lean * 0.45 - 2.5, hip_y - 7.0);
+    // Les héros tiennent la poignée sous le canon pour dégager leurs initiales.
+    let palm = (hand.0 - 2.8 * ay - ax, hand.1 + 2.8 * ax - ay);
+    let elbow = ik(shoulder, palm, 5.7, 5.7, 1.0);
     let tip = (hand.0 + ax * 9.0, hand.1 + ay * 9.0);
 
+    if witch {
+        // Sony dirige son arme par magie, y compris les mains sur le balai.
+        for i in 0..5 {
+            let a = time * 5.0 + i as f32 * TAU / 5.0;
+            sparkle(hand.0 + 3.3 * a.cos(), hand.1 + 3.3 * a.sin(), 1.1, rgb(232, 147, 255));
+        }
+    } else {
+        // Le bras arrière soutient le canon. Le buste masque son épaule.
+        let grip = (hand.0 + ax * 3.0, hand.1 + ay * 3.0);
+        let back = (lean * 0.45 + 2.0, hip_y - 7.0);
+        let joint = ik(back, grip, 5.5, 5.5, 1.0);
+        outlined(0.45, false, |q| {
+            q.line(back, joint, 2.8, shade(tee, 0.7));
+            q.line(joint, grip, 2.4, shade(if tracksuit { tee } else { skin }, 0.78));
+        });
+        push(0.0, hip_y, lean.atan2(16.0), 1.0);
+        part(0, -5.6, -18.8, 10.4, 19.8, WHITE);
+        if !tracksuit {
+            monogram_g(1.48, -7.43, 3.52, -0.10, 0.84 * p.face);
+        }
+        pop();
+    }
+
     outlined(0.5, false, |q| {
-        // Jambe et bras du fond.
-        let k2 = ik(hip, f2, 6.0, 6.0, -1.0);
-        q.line(hip, k2, 3.4, jean_d);
-        q.line(k2, (f2.0, f2.1 - 1.2), 3.0, jean_d);
-        q.ell(f2.0 + 1.3, f2.1 - 1.1, 3.1, 1.4, rgb(214, 214, 220));
-        q.line((sh.0 - 1.5, sh.1 + 2.4), lerp2((sh.0 - 1.5, sh.1 + 2.4), grip, 0.35), 2.6, tee_d);
-        q.line((sh.0 - 1.5, sh.1 + 2.4), grip, 2.2, skin_d);
-        // Torse : tee-shirt jaune.
-        q.line((hip.0, hip.1 - 1.5), (sh.0, sh.1 + 2.0), 8.6, tee);
-        if q.fill() {
-            cap((hip.0 - 3.4, hip.1 - 1.0), (sh.0 - 3.4, sh.1 + 1.5), 1.6, tee_d);
-            cap((hip.0 + 3.5, hip.1 - 1.2), (sh.0 + 3.5, sh.1 + 1.6), 0.7, tee_l);
-            // Col rond et inscription GOPAL (toujours lisible, même tourné vers la gauche).
-            cap((sh.0 - 0.9, sh.1 - 1.4), (sh.0 + 1.9, sh.1 - 1.2), 0.9, tee_d);
-            let mid = lerp2(hip, sh, 0.42);
-            push(mid.0, mid.1, 0.0, p.face);
-            tee_logo(if luc { "LUC" } else { "GOPAL" }, 0.0, -1.1, if luc { 1.5 } else { 1.2 }, ink);
-            pop();
-            // Ceinture et boucle.
-            r(hip.0 - 4.4, hip.1 - 1.5, 8.8, 0.5, rgb(70, 66, 80));
-            r(hip.0 + 1.6, hip.1 - 1.3, 1.3, 1.2, rgb(214, 190, 96));
-            r(hip.0 - 4.4, hip.1 - 1.4, 8.8, 1.6, jean);
-        }
-        // Jambe de devant.
-        let k1 = ik(hip, f1, 6.0, 6.0, -1.0);
-        q.line(hip, k1, 3.6, jean);
-        q.line(k1, (f1.0, f1.1 - 1.2), 3.2, jean);
-        q.ell(f1.0 + 1.3, f1.1 - 1.1, 3.2, 1.5, WHITE);
-        if q.fill() {
-            cap((hip.0 + 0.9, hip.1 + 0.6), (k1.0 + 0.9, k1.1 - 0.4), 0.6, rgb(74, 72, 88));
-            r(f1.0 - 1.6, f1.1 - 0.55, 5.8, 0.55, rgb(40, 40, 48));
-            r(f1.0 - 0.4, f1.1 - 1.5, 3.6, 0.45, rgb(215, 40, 45));
-            cap((f1.0 + 0.4, f1.1 - 2.2), (f1.0 + 1.8, f1.1 - 1.9), 0.35, rgb(150, 150, 160));
-        }
-        // Tête : cheveux blonds aux épaules, lunettes de soleil. Couché, elle se redresse pour regarder devant.
-        {
-        if prone {
-            push(head.0, head.1, -1.3, 1.0);
-        }
-        let (head, sh) = if prone { ((0.0f32, 0.0f32), (-0.8f32, 5.0f32)) } else { (head, sh) };
-        let sway = (p.b.vx.abs() * 0.012).min(1.6);
-        let tips = (sh.0 - 3.0 - sway, sh.1 + 2.2 + (p.b.vy * -0.006).clamp(-1.5, 0.5));
-        if long {
-            q.line((head.0 - 2.0, head.1 - 1.0), tips, 5.0, blond_d);
-        }
-        q.line((sh.0 + 0.3, sh.1), (head.0 - 0.3, head.1 + 2.0), 2.6, skin);
-        q.ell(head.0, head.1, 4.3, 4.3, skin);
-        q.ell(head.0 - 0.9, head.1 - 2.3, 4.5, 3.0, blond);
-        if long {
-            q.line((head.0 - 2.8, head.1 - 1.0), (tips.0 + 0.8, tips.1 - 0.4), 3.6, blond);
-        }
-        if q.fill() {
-            if long {
-                cap((head.0 - 3.6, head.1 - 2.6), (tips.0 + 0.2, tips.1 - 0.8), 0.8, blond_d);
-            } else {
-                draw_circle(head.0 - 1.6, head.1 + 0.6, 0.9, skin_d);
-            }
-            cap((head.0 - 2.4, head.1 - 4.2), (head.0 + 1.6, head.1 - 4.4), 0.8, blond_l);
-            cap((head.0 + 1.6, head.1 - 3.6), (head.0 + 3.6, head.1 - 2.0), 1.4, blond);
-            // Mèches.
-            for (i, dx) in [-1.4f32, 0.0, 1.3].iter().enumerate() {
-                if !long {
-                    break;
-                }
-                let a = (head.0 - 3.0 + dx * 0.5, head.1 - 3.4 + i as f32 * 0.5);
-                cap(a, (tips.0 + 0.6 + dx, tips.1 - 0.2), 0.35, if i == 1 { blond_l } else { blond_d });
-            }
-            cap((head.0 - 3.4, head.1 - 4.0), (head.0 + 0.6, head.1 - 4.9), 0.5, blond_l);
-            // Nez, joue, sourire.
-            draw_ellipse(head.0 + 4.3, head.1 + 0.9, 1.0, 0.8, 0.0, skin);
-            draw_ellipse(head.0 + 1.4, head.1 + 2.9, 2.4, 1.0, 0.0, Color::new(0.0, 0.0, 0.0, 0.07));
-            cap((head.0 + 2.0, head.1 + 2.5), (head.0 + 3.6, head.1 + 2.3), 0.45, rgb(150, 80, 70));
-            // Lunettes de soleil : branche, verre, reflet.
-            cap((head.0 - 2.4, head.1 - 0.5), (head.0 + 0.8, head.1 - 0.5), 0.5, rgb(16, 16, 22));
-            cap((head.0 + 1.3, head.1 - 0.4), (head.0 + 4.3, head.1 - 0.4), 2.1, rgb(16, 16, 22));
-            cap((head.0 + 1.3, head.1 - 0.3), (head.0 + 4.1, head.1 - 0.3), 1.3, rgb(52, 46, 70));
-            cap((head.0 + 1.5, head.1 - 0.8), (head.0 + 2.5, head.1 - 0.8), 0.4, Color::new(1.0, 1.0, 1.0, 0.7));
-        }
-        if prone {
-            pop();
-        }
-        }
         // Bras de devant et arme, pointés dans la direction de visée.
         q.line((hand.0 - ax * 2.5, hand.1 - ay * 2.5), tip, 2.8, gun);
         q.line((hand.0 - ax * 3.0, hand.1 - ay * 3.0), (hand.0 + ax * 1.0, hand.1 + ay * 1.0), 3.6, rgb(44, 44, 52));
-        q.line((sh.0 + 1.0, sh.1 + 2.2), lerp2((sh.0 + 1.0, sh.1 + 2.2), elbow, 0.6), 3.2, tee);
-        q.line(elbow, hand, 2.6, skin);
-        q.ell(hand.0, hand.1, 1.7, 1.7, skin);
+        if witch {
+            q.ell(hand.0, hand.1, 1.6, 1.6, rgb(208, 121, 255));
+            if q.fill() { sparkle(hand.0, hand.1, 1.2, WHITE); }
+            return;
+        }
+        q.line(hand, palm, 2.3, rgb(44, 44, 52));
+        if tracksuit {
+            q.line(shoulder, elbow, 3.6, tee);
+            q.line(elbow, palm, 3.0, tee);
+            if q.fill() {
+                cap(shoulder, elbow, 0.55, WHITE);
+                cap(elbow, palm, 0.55, WHITE);
+            }
+        } else {
+            q.line(shoulder, elbow, 2.6, skin);
+            q.line(shoulder, lerp2(shoulder, elbow, 0.52), 3.6, tee);
+            q.line(elbow, palm, 2.6, skin);
+        }
+        q.ell(palm.0, palm.1, 1.7, 1.7, skin);
         if q.fill() {
             cap(lerp2(hand, tip, 0.35), lerp2(hand, tip, 0.9), 0.8, Color::new(1.0, 1.0, 1.0, 0.45));
         }
@@ -928,212 +793,29 @@ fn gopal(p: &Player, time: f32, luc: bool) {
     pop();
 }
 
-fn enemy(e: &Enemy, time: f32, robo: bool) {
-    let fl = e.flash > 0.0;
-    // Niveau 2 : rats-robots et drones ; androïdes et cyber-poissonnières (couleurs changées plus bas).
-    let pick = |a: Color, b: Color| if robo { b } else { a };
-    if robo && e.kind == EKind::Rat {
-        draw_ellipse(e.b.cx(), e.b.bottom() + 0.5, e.b.w * 0.6, 1.4, 0.0, Color::new(0.0, 0.0, 0.0, 0.25));
-        futur::robo_rat(e);
-        return;
+fn enemy(art: &Art, e: &Enemy, time: f32, robo: bool) {
+    let (index, size) = match e.kind {
+        EKind::Rat => (if robo { 5 } else { 0 }, 22.0),
+        EKind::Gabian => (if robo { 6 } else { 1 }, 20.0),
+        EKind::Livreur => (if robo { 6 } else { 4 }, 23.0),
+        EKind::Bouliste => (if robo { 7 } else { 2 }, 26.0),
+        EKind::Poissonniere => (3, 27.0),
+    };
+    let flying = matches!(e.kind, EKind::Gabian | EKind::Livreur);
+    let mut bottom = e.b.bottom();
+    if flying {
+        bottom += (time * 9.0).sin() + if robo { 0.0 } else { 2.0 };
+    } else {
+        draw_ellipse(e.b.cx(), bottom, e.b.w * 0.6, 1.4, 0.0, rgba(0, 0, 0, 64));
+        bottom -= (e.b.x * 0.32).sin().abs();
     }
-    if robo && matches!(e.kind, EKind::Gabian | EKind::Livreur) {
-        futur::drone(e, time);
-        return;
-    }
-    let aim = e.cd < 0.35;
-    if !matches!(e.kind, EKind::Gabian | EKind::Livreur) {
-        draw_ellipse(e.b.cx(), e.b.bottom() + 0.5, e.b.w * 0.6, 1.4, 0.0, Color::new(0.0, 0.0, 0.0, 0.25));
-    }
-    match e.kind {
-        EKind::Rat => {
-            push(e.b.cx(), e.b.bottom(), 0.0, e.dir);
-            let fur = rgb(124, 114, 110);
-            let pink = rgb(236, 156, 160);
-            let t = e.t;
-            outlined(0.6, fl, |p| {
-                // Queue ondulante.
-                let mut prev = (-6.5, -4.0);
-                for i in 1..=5 {
-                    let pt = (-6.5 - i as f32 * 2.6, -4.0 - (t * 11.0 + i as f32 * 0.9).sin() * 1.3 - i as f32 * 0.5);
-                    p.line(prev, pt, 1.3 - i as f32 * 0.12, pink);
-                    prev = pt;
-                }
-                // Pattes qui trottinent.
-                for (x0, o) in [(-4.0f32, 0.0f32), (-1.5, PI), (3.0, PI * 0.5), (5.0, PI * 1.5)] {
-                    let a = t * 24.0 + o;
-                    p.line((x0, -3.0), (x0 + a.sin() * 2.6, -a.cos().max(0.0) * 1.6), 1.2, pink);
-                }
-                let bounce = (t * 24.0).sin() * 0.4;
-                p.ell(0.0, -5.0 + bounce, 7.4, 4.3, fur);
-                p.ell(6.4, -4.8 - bounce, 3.6, 3.1, rgb(138, 128, 122));
-                p.tri((8.4, -6.4 - bounce), (8.4, -2.8 - bounce), (12.4, -3.8 - bounce), rgb(138, 128, 122));
-                p.ell(4.6, -8.0 - bounce, 2.3, 2.3, pink);
-                if p.fill() {
-                    draw_ellipse(0.0, -3.4 + bounce, 5.6, 2.0, 0.0, rgb(160, 150, 146));
-                    draw_ellipse(-1.5, -7.0 + bounce, 4.4, 1.4, 0.0, rgb(104, 96, 94));
-                    draw_circle(4.6, -8.0 - bounce, 1.2, rgb(200, 120, 126));
-                    draw_circle(12.3, -3.9 - bounce, 0.9, rgb(240, 130, 140));
-                    draw_circle(7.8, -5.6 - bounce, 1.1, rgb(230, 30, 30));
-                    draw_circle(8.0, -5.8 - bounce, 0.4, WHITE);
-                    for d in [-1.2f32, 0.4] {
-                        draw_line(10.6, -3.4 - bounce, 13.6, -3.4 + d - bounce, 0.25, rgb(230, 230, 230));
-                    }
-                }
-            });
-            pop();
-        }
-        EKind::Gabian | EKind::Livreur => {
-            let (x, y) = (e.b.cx(), e.b.y + 4.5);
-            if let Some(c) = e.cargo {
-                let sw = (e.t * 3.0).sin() * 1.5;
-                draw_line(x - 2.5, y + 3.0, x - 5.0 + sw, y + 8.5, 0.5, rgb(60, 50, 40));
-                draw_line(x + 2.5, y + 3.0, x + 5.0 + sw, y + 8.5, 0.5, rgb(60, 50, 40));
-                pick_icon(c, x + sw, y + 14.0, time);
-            }
-            push(x, y, (e.t * 3.0).cos() * 0.08, e.dir);
-            let flap = (e.t * 11.0).sin();
-            let white = rgb(250, 250, 250);
-            let grey = rgb(158, 166, 180);
-            outlined(0.6, fl, |p| {
-                // Aile du fond, queue, corps, tête, aile de devant articulée.
-                p.tri((-3.0, -1.0), (3.5, -1.0), (-4.0, -2.0 - flap * 9.0), rgb(128, 136, 150));
-                p.tri((-6.5, -1.0), (-13.0, -2.6), (-12.0, 1.6), rgb(64, 66, 78));
-                p.line((-1.0, 3.0), (-4.0, 4.4), 0.8, rgb(250, 190, 60));
-                p.ell(0.0, 0.0, 8.0, 3.8, white);
-                p.ell(7.0, -2.2, 3.2, 3.0, white);
-                p.tri((9.4, -3.2), (9.4, -0.8), (14.6, -1.3), rgb(250, 196, 44));
-                let el = (0.0, -1.5 - flap * 6.0);
-                let tp = (-8.0, -1.0 - flap * 11.0 + flap.abs() * 3.0);
-                p.tri((4.0, -1.0), (-4.5, -0.6), el, grey);
-                p.tri((-4.5, -0.6), el, tp, grey);
-                if p.fill() {
-                    draw_ellipse(-0.5, 1.4, 6.5, 1.8, 0.0, rgb(226, 230, 236));
-                    cap(el, tp, 1.0, rgb(52, 54, 64));
-                    draw_circle(13.2, -1.4, 0.7, rgb(220, 60, 40));
-                    draw_circle(8.0, -2.8, 0.9, rgb(20, 20, 24));
-                    draw_circle(8.2, -3.0, 0.3, WHITE);
-                }
-            });
-            pop();
-        }
-        EKind::Bouliste => {
-            // Papy bouliste : casquette, marcel, moustache, lancer en trois temps.
-            push(e.b.cx(), e.b.bottom(), 0.0, e.dir);
-            let skin = pick(rgb(228, 168, 132), rgb(178, 188, 208));
-            let skin_d = pick(rgb(200, 144, 110), rgb(140, 150, 172));
-            let pants = pick(rgb(206, 186, 146), rgb(70, 76, 104));
-            let shoes = pick(rgb(86, 54, 42), rgb(40, 44, 62));
-            let top = pick(rgb(246, 246, 240), rgb(232, 238, 250));
-            let top_d = pick(rgb(222, 222, 218), rgb(150, 220, 255));
-            let capc = pick(rgb(62, 62, 74), rgb(30, 34, 52));
-            let nose = pick(rgb(238, 150, 130), rgb(200, 210, 228));
-            let ball = pick(rgb(128, 134, 146), rgb(255, 80, 200));
-            let thrown = e.cd > 1.95;
-            let sway = (e.t * 2.2).sin() * 0.5;
-            let squat = if aim { 1.2 } else { 0.0 };
-            let hand: P2 = if aim {
-                let u = 1.0 - e.cd / 0.35;
-                (-3.0 - u * 4.0, -20.0 - u * 6.0)
-            } else if thrown {
-                (9.5, -20.0)
-            } else {
-                (6.0, -10.5 + sway)
-            };
-            outlined(0.7, fl, |p| {
-                p.line((-1.0, -17.0 + squat), (-5.5, -11.5 + squat), 2.4, skin_d);
-                for s in [-2.6f32, 2.6] {
-                    let kn = (s * 1.3 + 0.8, -5.5 + squat * 0.5);
-                    p.line((s, -10.0 + squat), kn, 3.6, pants);
-                    p.line(kn, (s, -1.5), 3.2, pants);
-                    p.ell(s + 0.8, -1.0, 3.3, 1.4, shoes);
-                }
-                p.ell(0.4, -14.0 + squat, 6.4, 6.6, top);
-                p.line((0.8, -19.5 + squat), (0.9, -21.0 + squat), 2.6, skin);
-                p.ell(0.9, -22.6 + squat + sway * 0.4, 3.9, 3.9, skin);
-                p.ell(4.6, -22.0 + squat + sway * 0.4, 1.3, 1.1, nose);
-                p.ell(0.3, -25.6 + squat + sway * 0.4, 4.7, 2.1, capc);
-                p.line((3.0, -25.0 + squat), (7.2, -24.3 + squat), 1.3, capc);
-                let el = ik((1.0, -17.5 + squat), hand, 5.0, 5.0, if aim { -1.0 } else { 1.0 });
-                p.line((1.0, -17.5 + squat), el, 2.8, skin);
-                p.line(el, hand, 2.5, skin);
-                if !thrown {
-                    p.ell(hand.0 + 0.6, hand.1 - 0.6, 2.7, 2.7, ball);
-                }
-                if p.fill() {
-                    draw_ellipse(-2.6, -13.0 + squat, 2.6, 5.4, 0.0, top_d);
-                    if robo {
-                        // Visière lumineuse et antenne.
-                        let y = -23.4 + squat + sway * 0.4;
-                        cap((0.4, y), (4.6, y), 1.6, Color::new(0.35, 0.92, 1.0, 0.95));
-                        draw_line(-1.0, -27.0 + squat, -2.0, -31.0 + squat, 0.5, skin_d);
-                        draw_circle(-2.0, -31.0 + squat, 0.9, rgb(255, 80, 90));
-                    }
-                    r(-3.0, -19.6 + squat, 1.6, 4.0, skin);
-                    r(1.6, -19.6 + squat, 1.6, 4.0, skin);
-                    cap((1.4, -20.8 + squat + sway * 0.4), (5.4, -20.6 + squat + sway * 0.4), 1.3, rgb(244, 244, 244));
-                    draw_circle(3.0, -23.2 + squat + sway * 0.4, 0.6, rgb(30, 30, 30));
-                    if !thrown {
-                        draw_circle(hand.0, hand.1 - 1.4, 0.9, rgb(236, 240, 246));
-                    }
-                }
-            });
-            pop();
-        }
-        EKind::Poissonniere => {
-            push(e.b.cx(), e.b.bottom(), 0.0, e.dir);
-            let skin = pick(rgb(232, 178, 142), rgb(196, 204, 222));
-            let skin_d = pick(rgb(204, 150, 116), rgb(150, 160, 182));
-            let blue = pick(rgb(52, 112, 184), rgb(112, 60, 204));
-            let hairc = pick(rgb(124, 62, 42), rgb(255, 90, 190));
-            let fish = pick(rgb(196, 210, 226), Color::new(0.47, 0.9, 1.0, 0.85));
-            let fish_d = pick(rgb(150, 170, 196), Color::new(0.35, 0.75, 1.0, 0.85));
-            let thrown = e.cd > 1.65;
-            let sw = (e.t * 2.6).sin();
-            let hand: P2 = if aim {
-                let u = 1.0 - e.cd / 0.35;
-                (-2.0 - u * 3.0, -24.0 - u * 4.0)
-            } else if thrown {
-                (10.0, -19.0)
-            } else {
-                (7.0, -13.0 + sw * 0.6)
-            };
-            outlined(0.7, fl, |p| {
-                p.line((-1.0, -18.0), (-5.0, -12.0 - sw * 0.5), 2.2, skin_d);
-                p.ell(-2.0, -0.9, 2.6, 1.2, rgb(60, 40, 40));
-                p.ell(3.0, -0.9, 2.6, 1.2, rgb(60, 40, 40));
-                // Robe qui ondule.
-                p.tri((-7.0 - sw * 0.8, -1.5), (7.0 - sw * 0.8, -1.5), (0.0, -19.0), blue);
-                p.ell(0.2, -15.5, 4.7, 5.0, blue);
-                p.line((0.5, -20.0), (0.6, -21.0), 2.4, skin);
-                p.ell(0.6, -22.6, 3.8, 3.8, skin);
-                p.ell(-1.6, -25.4, 3.2, 2.6, hairc);
-                p.ell(-3.8, -27.2 + sw * 0.3, 2.1, 2.1, hairc);
-                let el = ik((1.0, -18.0), hand, 5.0, 5.0, if aim { -1.0 } else { 1.0 });
-                p.line((1.0, -18.0), el, 2.5, blue);
-                p.line(el, hand, 2.3, skin);
-                if !thrown {
-                    let a = if aim { -0.9 } else { 0.5 + sw * 0.15 };
-                    p.rell(hand.0 + 1.0, hand.1 - 1.0, 4.4, 1.9, a, fish);
-                    let (s, c) = a.sin_cos();
-                    let tl = (hand.0 + 1.0 - c * 4.0, hand.1 - 1.0 - s * 4.0);
-                    p.tri(tl, (tl.0 - c * 3.0 - s * 2.4, tl.1 - s * 3.0 + c * 2.4), (tl.0 - c * 3.0 + s * 2.4, tl.1 - s * 3.0 - c * 2.4), fish_d);
-                }
-                if p.fill() {
-                    tri((-3.6, -2.0), (4.2, -2.0), (0.4, -16.0), rgb(246, 246, 240));
-                    r(-2.6, -16.0, 5.6, 5.0, rgb(246, 246, 240));
-                    r(-4.6, -11.6, 9.6, 1.0, rgb(36, 80, 140));
-                    draw_circle(2.6, -23.0, 0.6, rgb(30, 30, 30));
-                    cap((2.0, -21.0), (4.0, -21.2), 0.8, rgb(206, 52, 64));
-                    draw_circle(-0.8, -21.6, 1.0, rgb(240, 150, 140));
-                }
-            });
-            pop();
-        }
-    }
+    let tint = if e.flash > 0.0 { rgb(255, 90, 90) }
+        else if robo && index == 3 { rgb(115, 224, 255) }
+        else { WHITE };
+    art.sprite(index, e.b.cx(), bottom, size, e.dir < 0.0, tint);
 }
 
-fn shots(g: &Game) {
+fn shots(art: &Art, g: &Game) {
     let robo = g.level.stage == 2;
     for s in &g.shots {
         let ang = s.vy.atan2(s.vx);
@@ -1234,10 +916,9 @@ fn shots(g: &Game) {
             ShotKind::Flamme => {}
             ShotKind::Crotte | ShotKind::CrotteXL => {
                 if s.vy > 0.0 {
-                    futur::crotte_shadow(s.x, s.y);
+                    futur::crotte_shadow(s.x, s.y, s.r);
                 }
-                let k = if s.kind == ShotKind::CrotteXL { 1.9 } else { 1.0 };
-                futur::crotte(s.x, s.y, k, (g.time * 5.0 + s.x * 0.05).sin() * 0.6, g.time);
+                futur::crotte(art, s.x, s.y, s.r, (g.time * 5.0 + s.x * 0.05).sin() * 0.6, g.time);
             }
             ShotKind::Onde => {
                 let d = s.vx.signum();
@@ -1254,7 +935,7 @@ fn shots(g: &Game) {
 
 /// Jet du lance-flammes : trois couches (rouge, orange, cœur jaune) aux bords qui ondulent.
 /// Chaque point du jet suit la direction qu'avait la buse quand ce feu est sorti : quand
-/// Gopal change de visée, le bout du jet finit sa course et le jet se courbe comme un tuyau.
+/// Le joueur change de visée, le bout du jet finit sa course et le jet se courbe comme un tuyau.
 fn flame_cone(p: &Player, level: &Level, time: f32) {
     let hist = &p.flame_hist;
     if p.flame <= 0.0 || p.flame_len <= 1.0 || hist.is_empty() {
@@ -1327,75 +1008,77 @@ fn flame_cone(p: &Player, level: &Level, time: f32) {
 
 // ---------------------------------------------------------------- boss
 
-const CAT: Color = Color::new(0.92, 0.51, 0.18, 1.0);
-const CAT_D: Color = Color::new(0.74, 0.35, 0.11, 1.0);
-const CAT_W: Color = Color::new(0.985, 0.965, 0.93, 1.0);
-const CAT_P: Color = Color::new(0.96, 0.6, 0.64, 1.0);
+/// Planche d'Acab : expressions, corps et membres, poses des pattes.
+#[derive(Clone, Copy)]
+enum CatPart {
+    Idle, Snarl, Roar, Hurt,
+    Body, Tail, Limb, Ruff,
+    Paw, Slam, Swipe, Flat,
+}
 
-/// Une patte avant : épaule fixe, coude par cinématique inverse, patte blanche et griffes.
-fn cat_arm(p: &Pen, b: &Boss, paw: &Paw, far: bool, time: f32) {
-    let bx = b.ax + b.off();
-    let tone = |c: Color| if far { shade(c, 0.84) } else { c };
-    let sh: P2 = if far { (bx + 368.0, 150.0) } else { (bx + 390.0, 156.0) };
-    let mut px = paw.x;
-    if paw.mode == PawMode::Lock {
-        px += (time * 70.0).sin() * 2.0;
-    }
-    let flat = paw.flat();
-    let wrist: P2 = if flat { (px + 22.0, paw.y - 13.0) } else { (px + 6.0, paw.y - 22.0) };
-    let d = ((wrist.0 - sh.0).powi(2) + (wrist.1 - sh.1).powi(2)).sqrt();
-    let l = (d * 0.515).max(46.0);
-    let el = ik(sh, wrist, l, l, 1.0);
-    p.line(sh, el, 40.0, tone(CAT));
-    p.line(el, wrist, 30.0, tone(CAT));
-    if p.fill() {
-        // Rayures tigrées sur l'avant-bras et le bras.
-        for (a, bb, w, n) in [(sh, el, 36.0, 3), (el, wrist, 27.0, 3)] {
-            let (dx, dy) = (bb.0 - a.0, bb.1 - a.1);
-            let ln = (dx * dx + dy * dy).sqrt().max(0.01);
-            let (nx, ny) = (-dy / ln, dx / ln);
-            for i in 0..n {
-                let c = lerp2(a, bb, 0.25 + i as f32 * 0.25);
-                tri((c.0 + nx * w / 2.0 - dx / ln * 4.0, c.1 + ny * w / 2.0 - dy / ln * 4.0), (c.0 + nx * w / 2.0 + dx / ln * 4.0, c.1 + ny * w / 2.0 + dy / ln * 4.0), (c.0 - nx * w * 0.1, c.1 - ny * w * 0.1), tone(CAT_D));
-            }
-        }
-    }
-    // Patte blanche, doigts vers la gauche.
-    let white = tone(CAT_W);
-    if flat {
-        p.ell(px, paw.y - 13.0, 30.0, 13.0, white);
-        for i in 0..3 {
-            let ty = paw.y - 20.0 + i as f32 * 7.0;
-            p.ell(px - 25.0, ty, 8.0, 5.0, white);
-            if paw.claws() {
-                p.tri((px - 31.0, ty - 2.2), (px - 31.0, ty + 2.2), (px - 43.0, ty + 1.0), rgb(236, 236, 242));
-            }
-        }
-    } else {
-        p.ell(px, paw.y - 14.0, 27.0, 14.0, white);
-        for i in 0..3 {
-            let tx = px - 20.0 + i as f32 * 13.0;
-            p.ell(tx, paw.y - 6.5, 8.5, 6.5, white);
-            if paw.claws() {
-                p.tri((tx - 5.0, paw.y - 2.0), (tx - 0.5, paw.y - 1.0), (tx - 6.0, paw.y + 9.0), rgb(236, 236, 242));
-            }
-        }
-        if p.fill() {
-            draw_ellipse(px + 4.0, paw.y - 20.0, 18.0, 5.0, 0.0, Color::new(1.0, 1.0, 1.0, 0.5));
-        }
+impl Art {
+    fn cat_part(&self, part: CatPart, center: P2, size: P2, angle: f32, tint: Color) {
+        let i = part as usize;
+        let src = Rect::new((i % 4 * 452 + 2) as f32, (i / 4 * 452 + 2) as f32, 448.0, 448.0);
+        draw_texture_ex(&self.acab, center.0 - size.0 * 0.5, center.1 - size.1 * 0.5, tint,
+            DrawTextureParams {
+                source: Some(src), dest_size: Some(vec2(size.0, size.1)),
+                rotation: angle, ..Default::default()
+            });
     }
 }
 
-/// Acab vu de profil, assis à droite, tourné vers la gauche.
-fn cat(b: &Boss, time: f32) {
+fn cat_arm(art: &Art, b: &Boss, paw: &Paw, far: bool, tint: Color) {
     let bx = b.ax + b.off();
+    let sh = if far { (bx + 325.0, 131.0) } else { (bx + 354.0, 130.0) };
+    let tint = if far { shade(tint, 0.72) } else { tint };
+    let tremor = paw.tremor(b.clock);
+    let px = paw.x + tremor;
+    let wrist = if paw.flat() { (px + 21.0, paw.y - 17.0) } else { (px + 10.0, paw.y - 27.0) };
+    let d = (wrist.0 - sh.0).hypot(wrist.1 - sh.1);
+    let len = (d * 0.505).max(42.0);
+    let mut elbow = ik(sh, wrist, len, len, -1.0);
+    // Le coude reste au-dessus du quai pendant les longues extensions.
+    elbow.1 = elbow.1.min(FLOOR - 23.0);
+    // Les deux segments se recouvrent au coude, même en extension maximale.
+    for (a, end, width) in [(sh, elbow, 49.0), (elbow, wrist, 39.0)] {
+        let v = vec2(end.0 - a.0, end.1 - a.1);
+        art.cat_part(CatPart::Limb, lerp2(a, end, 0.5), (v.length() + width * 0.78, width), v.y.atan2(v.x), tint);
+    }
+}
+
+/// Les doigts restent au premier plan quand le poignet passe derrière le museau.
+fn cat_paw(art: &Art, b: &Boss, paw: &Paw, tint: Color) {
+    let tremor = paw.tremor(b.clock);
+    let px = paw.x + tremor;
+    // L'impact comprime les doigts puis la patte reprend son appui.
+    let impact = if paw.resting() { (-13.0 * paw.t).exp() * (paw.t * 25.0).cos() } else { 0.0 };
+    let rect = paw.rect();
+    let (pose, extra, offset) = match (paw.flat(), paw.claws()) {
+        (false, false) => (CatPart::Paw, 0.0, 0.0),
+        (false, true) => (CatPart::Slam, 0.0, 0.0),
+        (true, false) => (CatPart::Flat, 0.0, 0.0),
+        (true, true) => (CatPart::Swipe, 8.0, -4.0),
+    };
+    let w = rect.w * (1.0 + 0.12 * impact) + extra;
+    let h = rect.h * (1.0 - 0.19 * impact);
+    let tilt = match paw.mode {
+        PawMode::Track => (b.clock * 8.0).sin() * 0.12,
+        PawMode::Lock => tremor * 0.035,
+        PawMode::Lift => (paw.t * PI).sin() * 0.32,
+        _ => 0.0,
+    };
+    art.cat_part(pose, (px + offset, paw.y - h * 0.5), (w, h), tilt, tint);
+}
+
+fn cat(art: &Art, b: &Boss) {
+    use CatPart::*;
+    let bx = b.ax + b.off();
+    let time = b.clock;
     let (hx, hy, _) = b.head();
     let dying = b.state == BState::Dying;
-    let (hx, hy) = if dying { (hx + (time * 60.0).sin() * 3.0, hy + (time * 47.0).cos() * 2.0) } else { (hx, hy) };
-    let fl = b.flash > 0.0;
-    let breath = (time * 1.8).sin() * 2.0;
-    let m = b.mouth;
-
+    let breath = (time * 2.4).sin();
+    let tint = mix(WHITE, rgb(255, 115, 105), (b.flash * 10.0).clamp(0.0, 1.0));
     // Ombres des coups de patte : c'est là que ça va tomber.
     for paw in &b.paws {
         if matches!(paw.mode, PawMode::Track | PawMode::Lock | PawMode::Fall) {
@@ -1408,105 +1091,38 @@ fn cat(b: &Boss, time: f32) {
     }
     draw_ellipse(bx + 420.0, FLOOR + 2.0, 120.0, 6.0, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
 
-    outlined(1.4, fl, |p| {
-        // Queue qui fouette l'air.
-        let mut prev = (bx + 462.0, FLOOR - 26.0);
-        for i in 1..=12 {
-            let u = i as f32 / 12.0;
-            let pt = (bx + 462.0 + u * 14.0 + (u * 3.2 + time * 2.4).sin() * 20.0 * u, FLOOR - 26.0 - u * 150.0);
-            p.line(prev, pt, 24.0 - u * 9.0, if i > 9 { CAT_W } else { CAT });
-            prev = pt;
-        }
-        // Corps assis, cuisse, patte arrière.
-        p.ell(bx + 452.0, 150.0 + breath * 0.5, 104.0, 112.0, CAT);
-        p.ell(bx + 474.0, FLOOR - 46.0, 82.0, 54.0, CAT);
-        p.ell(bx + 428.0, FLOOR - 9.0, 38.0, 10.0, CAT_W);
-        // Poitrail blanc et cou.
-        p.ell(bx + 372.0, 164.0 + breath, 34.0, 60.0, CAT_W);
-        p.line((bx + 392.0, 132.0), (hx + 26.0, hy + 14.0), 64.0, CAT);
-        if p.fill() {
-            // Rayures tigrées sur le dos.
-            let (cx, cy, rx, ry) = (bx + 452.0, 150.0 + breath * 0.5, 104.0, 112.0);
-            for i in 0..7 {
-                let a = -2.55 + i as f32 * 0.3;
-                let (ex, ey) = (cx + a.cos() * rx, cy + a.sin() * ry);
-                let (tx, ty) = (-a.sin() * 9.0, a.cos() * 9.0);
-                tri((ex - tx, ey - ty), (ex + tx, ey + ty), (cx + a.cos() * rx * 0.55, cy + a.sin() * ry * 0.55), CAT_D);
-            }
-            for i in 0..3 {
-                let y = FLOOR - 70.0 + i as f32 * 20.0;
-                tri((bx + 500.0, y - 7.0), (bx + 500.0, y + 7.0), (bx + 440.0, y + 4.0), CAT_D);
-            }
-            draw_ellipse(bx + 366.0, 150.0 + breath, 20.0, 34.0, 0.0, Color::new(1.0, 1.0, 1.0, 0.5));
-            for i in 0..4 {
-                let y = 190.0 + breath + i as f32 * 8.0;
-                tri((bx + 350.0 + i as f32 * 4.0, y), (bx + 362.0 + i as f32 * 4.0, y - 3.0), (bx + 358.0 + i as f32 * 4.0, y + 9.0), CAT_W);
-            }
-        }
-        // Patte du fond.
-        cat_arm(p, b, &b.paws[1], true, time);
+    // La queue pivote à la base, derrière le dos. Le bassin reste au sol.
+    let swing = 0.15 + 0.28 * (time * 2.7).sin();
+    push(bx + 450.0, FLOOR - 53.0, swing, 1.0);
+    art.cat_part(Tail, (0.0, -69.0), (78.0, 141.0), 0.0, tint);
+    pop();
+    let height = 160.0 + 3.2 * breath;
+    art.cat_part(Body, (bx + 401.0, FLOOR - height * 0.5), (204.0, height), 0.0, tint);
+    art.cat_part(Ruff, (hx + 46.0, hy + 33.0), (106.0, 111.0), -0.15, tint);
+    cat_arm(art, b, &b.paws[1], true, tint);
+    cat_paw(art, b, &b.paws[1], shade(tint, 0.72));
 
-        // --- Tête de profil ---
-        // Oreille du fond.
-        p.tri((hx + 2.0, hy - 32.0), (hx + 24.0, hy - 34.0), (hx + 20.0, hy - 66.0), shade(CAT, 0.82));
-        // Crâne et joue touffue.
-        p.ell(hx + 2.0, hy, 45.0, 40.0, CAT);
-        p.tri((hx + 14.0, hy + 26.0), (hx + 44.0, hy + 10.0), (hx + 46.0, hy + 44.0), CAT);
-        p.tri((hx + 4.0, hy + 32.0), (hx + 34.0, hy + 24.0), (hx + 28.0, hy + 52.0), CAT);
-        // Mâchoire inférieure (s'ouvre pour cracher).
-        p.rell(hx - 22.0, hy + 27.0 + m * 9.0, 22.0, 8.5, -0.12 - m * 0.3, CAT_W);
-        if p.fill() && m > 0.03 {
-            draw_ellipse(hx - 22.0, hy + 24.0 + m * 4.0, 19.0, 2.0 + m * 8.0, -0.1, rgb(96, 22, 34));
-            draw_ellipse(hx - 24.0, hy + 27.0 + m * 8.0, 12.0, 1.0 + m * 4.0, -0.2, CAT_P);
-            tri((hx - 36.0, hy + 27.0 + m * 9.0), (hx - 31.0, hy + 27.0 + m * 9.0), (hx - 34.0, hy + 20.0 + m * 6.0), WHITE);
-        }
-        // Museau blanc, truffe, croc.
-        p.ell(hx - 30.0, hy + 12.0, 25.0, 15.0, CAT_W);
-        p.ell(hx - 54.0, hy + 5.0, 5.0, 4.0, CAT_P);
-        p.tri((hx - 44.0, hy + 22.0), (hx - 38.0, hy + 23.0), (hx - 42.0, hy + 31.0 + m * 4.0), WHITE);
-        // Oreille de devant.
-        p.tri((hx + 8.0, hy - 30.0), (hx + 38.0, hy - 20.0), (hx + 38.0, hy - 72.0), CAT);
-        if p.fill() {
-            tri((hx + 17.0, hy - 31.0), (hx + 33.0, hy - 26.0), (hx + 34.0, hy - 60.0), CAT_P);
-            // Chanfrein blanc et rayures du front.
-            tri((hx - 46.0, hy + 2.0), (hx - 24.0, hy - 2.0), (hx - 30.0, hy - 34.0), CAT_W);
-            for (i, dx) in [-12.0f32, 2.0, 16.0].iter().enumerate() {
-                tri((hx + dx - 5.0, hy - 38.0 + i as f32 * 1.5), (hx + dx + 5.0, hy - 38.5 + i as f32 * 1.5), (hx + dx - 3.0, hy - 18.0), CAT_D);
-            }
-            for dy in [-6.0f32, 8.0] {
-                tri((hx + 46.0, hy + dy - 5.0), (hx + 46.0, hy + dy + 5.0), (hx + 20.0, hy + dy + 2.0), CAT_D);
-            }
-            draw_ellipse(hx - 34.0, hy + 8.0, 16.0, 7.0, 0.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            if m < 0.03 {
-                cap((hx - 53.0, hy + 10.0), (hx - 46.0, hy + 20.0), 0.9, rgb(110, 60, 50));
-                cap((hx - 46.0, hy + 20.0), (hx - 14.0, hy + 23.0), 0.9, rgb(110, 60, 50));
-            }
-            for (i, pos) in [(-40.0f32, 9.0f32), (-34.0, 14.0), (-41.0, 16.0), (-33.0, 8.0)].iter().enumerate() {
-                draw_circle(hx + pos.0, hy + pos.1, 0.8, rgb(150, 110, 100));
-                let wy = hy + pos.1 + (i as f32 - 1.5) * 7.0 + (time * 3.0 + i as f32).sin() * 1.5;
-                draw_line(hx + pos.0, hy + pos.1, hx + pos.0 - 46.0, wy, 0.7, Color::new(1.0, 1.0, 1.0, 0.9));
-            }
-            // Œil jaune à pupille fendue, sourcil de méchant.
-            let (ex, ey) = (hx - 16.0, hy - 9.0);
-            if dying {
-                cap((ex - 9.0, ey - 8.0), (ex + 9.0, ey + 8.0), 3.4, rgb(50, 24, 24));
-                cap((ex - 9.0, ey + 8.0), (ex + 9.0, ey - 8.0), 3.4, rgb(50, 24, 24));
-            } else if (time * 0.37).fract() < 0.03 {
-                cap((ex - 12.0, ey), (ex + 11.0, ey - 1.0), 2.4, rgb(60, 30, 24));
-            } else {
-                draw_ellipse(ex, ey, 14.0, 11.5, 0.0, rgb(50, 24, 18));
-                draw_ellipse(ex, ey, 12.2, 9.8, 0.0, rgb(252, 212, 36));
-                draw_ellipse(ex, ey + 3.0, 10.0, 6.0, 0.0, rgb(255, 238, 120));
-                let (px, py) = (ex - 2.0 + b.eye.0 * 4.0, ey + b.eye.1 * 2.5);
-                draw_ellipse(px, py, 2.6 + m * 3.0, 8.6, 0.0, rgb(16, 10, 10));
-                draw_circle(px - 2.4, py - 4.4, 1.9, WHITE);
-                tri((ex - 16.0, ey - 14.0), (ex + 15.0, ey - 15.0), (ex - 16.0, ey - 1.0), CAT);
-                cap((ex - 16.0, ey - 2.5), (ex + 14.0, ey - 13.5), 3.0, CAT_D);
-            }
-        }
-        // Patte de devant, par-dessus tout.
-        cat_arm(p, b, &b.paws[0], false, time);
-    });
+    // Garde le museau près du point d'émission pendant chaque crachat.
+    let face = if dying {
+        Hurt
+    } else if b.jaw_open() {
+        Roar
+    } else if b.mouth > 0.12 || b.paws.iter().any(|p| p.claws()) {
+        Snarl
+    } else if b.flash > 0.055 {
+        Hurt
+    } else {
+        Idle
+    };
+    let tilt = if dying {
+        0.09 * (time * 43.0).sin() - 0.4 * b.t.min(1.0)
+    } else {
+        (-0.14 * b.eye.1 + 0.024 * breath) * (1.0 - b.mouth)
+    };
+    let jaw = if matches!(face, Roar) { 3.0 } else { 0.0 };
+    art.cat_part(face, (hx, hy + jaw * 0.5), (143.0, 124.0 + jaw), tilt, tint);
+    cat_arm(art, b, &b.paws[0], false, tint);
+    cat_paw(art, b, &b.paws[0], tint);
 }
 
 // ---------------------------------------------------------------- scène
@@ -1517,7 +1133,70 @@ fn heart(x: f32, y: f32, c: Color, s: f32) {
     tri((x - 4.8 * s, y + 0.2 * s), (x + 4.8 * s, y + 0.2 * s), (x, y + 5.6 * s), c);
 }
 
-fn hud(g: &Game) {
+pub fn draw_title(art: &Art, logo: &Texture2D, time: f32, x: f32, y: f32, scale: f32) {
+    push(x, y, 0.0, 1.0);
+    push_scale(scale);
+    draw_texture_ex(logo, 0.0, 0.0, WHITE, DrawTextureParams {
+        dest_size: Some(vec2(VW, VH)), ..Default::default()
+    });
+    art.intro.title(time);
+    pop();
+    pop();
+}
+
+// La quatrième carte annonce Nolanouille sans l'ajouter aux héros jouables.
+fn hero_cards() -> impl Iterator<Item = (Option<Hero>, f32)> {
+    Hero::PLAYABLE.into_iter().map(Some).chain([None]).enumerate()
+        .map(|(i, hero)| (hero, 69.0 + i as f32 * 114.0))
+}
+
+fn hero_selection(art: &Art, g: &Game) {
+    r(0.0, 0.0, VW, VH, rgba(4, 12, 38, 158));
+    let ink = rgb(12, 19, 40);
+    let gold = rgb(255, 215, 60);
+    for (hero, x) in hero_cards() {
+        let selected = Some(g.p.hero) == hero;
+        let (base, ray) = match hero {
+            Some(Hero::Gopal) => (rgb(242, 141, 23), rgb(255, 194, 44)),
+            Some(Hero::Luc) => (rgb(177, 27, 46), rgb(233, 54, 51)),
+            Some(Hero::Sony) => (rgb(88, 30, 151), rgb(172, 80, 222)),
+            None => (rgb(51, 65, 92), rgb(69, 89, 122)),
+        };
+        // Rayons de bande dessinée derrière le portrait.
+        let (left, right) = (x - 52.0, x + 52.0);
+        r(left - 5.0, 52.0, 114.0, 173.0, ink);
+        if selected {
+            r(left - 3.0, 54.0, 110.0, 167.0, gold);
+        }
+        r(left, 57.0, 104.0, 115.0, base);
+        let center = (x, 118.0);
+        for y in [57.0, 172.0] {
+            for i in 0..8 {
+                let xx = left + i as f32 * 13.0;
+                tri(center, (xx, y), (xx + 6.5, y), ray);
+            }
+        }
+        for xx in [left, right] {
+            for i in 0..5 {
+                let y = 57.0 + i as f32 * 23.0;
+                tri(center, (xx, y), (xx, y + 11.5), ray);
+            }
+        }
+        if let Some(hero) = hero {
+            art.intro.selection_portrait(hero, x);
+        }
+        r(left, 172.0, 104.0, 46.0, ink);
+        if selected {
+            let y = 42.0 + (g.time * 5.0).sin() * 1.8;
+            tri((x - 10.0, y - 2.0), (x + 10.0, y - 2.0), (x, y + 10.0), ink);
+            tri((x - 7.0, y), (x + 7.0, y), (x, y + 8.0), gold);
+        } else {
+            r(left, 57.0, 104.0, 115.0, rgba(9, 17, 44, 92));
+        }
+    }
+}
+
+fn hud(art: &Art, g: &Game) {
     let p = &g.p;
     for i in 0..12 {
         r(0.0, i as f32 * 3.0, VW, 3.0, Color::new(0.0, 0.0, 0.05, 0.42 * (1.0 - i as f32 / 12.0)));
@@ -1532,15 +1211,16 @@ fn hud(g: &Game) {
             draw_circle(x - 2.4, 7.2, 1.0, Color::new(1.0, 1.0, 1.0, 0.8));
         }
     }
-    // Vies : la tête de Gopal.
-    cap((167.6, 8.5), (166.6, 13.6), 5.4, OUT);
-    draw_circle(170.0, 9.5, 4.8, OUT);
-    draw_ellipse(169.2, 7.0, 5.2, 3.6, 0.0, OUT);
-    cap((167.6, 8.5), (166.6, 13.6), 4.0, rgb(206, 166, 66));
-    draw_circle(170.0, 9.5, 4.1, rgb(228, 172, 128));
-    draw_ellipse(169.2, 7.0, 4.5, 2.9, 0.0, rgb(244, 214, 110));
-    cap((167.2, 8.5), (166.8, 13.0), 2.8, rgb(244, 214, 110));
-    r(170.2, 8.3, 4.6, 1.9, rgb(16, 16, 22));
+    // Vies : portrait du personnage choisi.
+    if p.hero == Hero::Sony {
+        art.intro.sony.portrait(0, 168.0, 17.0, 16.0);
+    } else {
+        let (tex, mut head) = hero_part(art, p.hero, 0, false);
+        head.h = if p.hero == Hero::Luc { 298.0 } else { 136.0 };
+        draw_texture_ex(tex, 159.0, 2.0, WHITE, DrawTextureParams {
+            source: Some(head), dest_size: Some(vec2(19.0, 13.5)), ..Default::default()
+        });
+    }
     pick_icon(PickKind::Olive, 232.0, 9.5, 0.0);
     // Arme courante.
     r(5.4, 18.4, 16.2, 14.2, OUT);
@@ -1607,7 +1287,7 @@ fn set_cam(rt: &RenderTarget, x: f32, y: f32, sway: f32) {
 }
 
 /// Dessine toute la scène dans la texture de rendu.
-pub fn draw_scene(g: &Game, rt: &RenderTarget) {
+pub fn draw_scene(art: &Art, g: &Game, rt: &RenderTarget) {
     let cam = g.cam_x;
     let dusk = g.boss.as_ref().map(|b| b.rise).unwrap_or(0.0);
     let futur = g.level.stage == 2;
@@ -1615,11 +1295,16 @@ pub fn draw_scene(g: &Game, rt: &RenderTarget) {
     let sway = if g.state == State::Play { (g.time * 2.2).sin() * 1.8 * g.p.glouglou.min(1.0) } else { 0.0 };
     set_cam(rt, 0.0, 0.0, sway);
     clear_background(BLACK);
-    if futur {
-        futur::background(cam, g.time, alert);
-    } else {
-        background(cam, g.time, dusk);
+    if g.state == State::Intro {
+        art.intro.draw(g.p.hero, g.state_t);
+        return;
     }
+    if g.state == State::SelectHero {
+        art.background(0.0, g.cheat_stage == 2, 0.0, 0.0);
+        hero_selection(art, g);
+        return;
+    }
+    art.background(cam, futur, dusk, alert);
 
     let (sx, sy) = if g.fx.shake > 0.0 {
         (rand::gen_range(-1.0, 1.0) * g.fx.shake, rand::gen_range(-1.0, 1.0) * g.fx.shake)
@@ -1629,37 +1314,31 @@ pub fn draw_scene(g: &Game, rt: &RenderTarget) {
     set_cam(rt, cam + sx, 2.0 + sy, sway);
     if futur {
         futur::decos(&g.level, cam, g.time);
-        futur::tiles(&g.level, cam, g.time);
+        futur::tiles(art, &g.level, cam, g.time);
     } else {
         decos(&g.level, cam, g.time, dusk);
-        tiles(&g.level, cam);
+        tiles(art, &g.level, cam);
     }
     if let Some(c) = &g.camille {
         if c.state != BState::Dead {
-            futur::camille(c, g.time);
+            futur::camille(art, c, g.time);
         }
     }
     if let Some(b) = &g.boss {
         if b.state != BState::Dead {
-            cat(b, g.time);
+            cat(art, b);
         }
     }
     pickups(g);
     for e in &g.enemies {
         if e.b.x > cam - 40.0 && e.b.x < cam + VW + 40.0 {
-            enemy(e, g.time, futur);
+            enemy(art, e, g.time, futur);
         }
     }
-    if let Some(l) = &g.luc {
-        gopal(l, g.time, true);
-    }
     if g.state != State::Dead && g.state != State::GameOver {
-        gopal(&g.p, g.time, false);
+        player(art, &g.p, g.time);
     }
-    shots(g);
-    if let Some(l) = &g.luc {
-        flame_cone(l, &g.level, g.time);
-    }
+    shots(art, g);
     flame_cone(&g.p, &g.level, g.time);
     for p in &g.fx.parts {
         let a = (p.life / p.max).clamp(0.0, 1.0);
@@ -1670,7 +1349,7 @@ pub fn draw_scene(g: &Game, rt: &RenderTarget) {
 
     set_cam(rt, 0.0, 0.0, 0.0);
     if !g.on_title() {
-        hud(g);
+        hud(art, g);
     }
     if g.flash > 0.0 {
         r(0.0, 0.0, VW, VH, Color::new(1.0, 0.1, 0.1, g.flash * 1.5));
@@ -1682,17 +1361,36 @@ pub fn draw_scene(g: &Game, rt: &RenderTarget) {
 
 /// Textes en pleine résolution par-dessus la scène.
 pub fn draw_texts(g: &Game, t: &Txt) {
+    if g.state == State::Intro {
+        intro::texts(t, g.p.hero, g.state_t);
+        return;
+    }
     let cam = g.cam_x;
     let gold = rgb(255, 215, 60);
+    if g.state == State::SelectHero {
+        t.put("CHOISIS TON PERSONNAGE", VW / 2.0, 32.0, 22.0, gold, true);
+        for (hero, x) in hero_cards() {
+            let (name, ability) = match hero {
+                Some(Hero::Gopal) => ("GOPAL DE NICE", "Saute très haut"),
+                Some(Hero::Luc) => ("LUC LA QUENELLE", "Tire 50 % plus vite"),
+                Some(Hero::Sony) => ("SONY", "Vole sur un balai"),
+                None => {
+                    t.put("?", x, 148.0, 94.0, rgb(197, 211, 240), true);
+                    ("NOLANOUILLE", "A venir...")
+                }
+            };
+            let accent = if Some(g.p.hero) == hero { gold } else { rgb(192, 204, 227) };
+            t.put(name, x, 191.0, 10.0, WHITE, true);
+            t.put(ability, x, 208.0, 9.0, accent, true);
+        }
+        return;
+    }
     for &(x, y, s) in &g.level.signs {
         if !g.on_title() && x > cam - 60.0 && x < cam + VW + 60.0 {
-            t.put(s, x - cam, y - 35.0, 7.5, WHITE, true);
+            t.put(s, x - cam, y - 57.0, 7.5, WHITE, true);
         }
     }
     if !g.on_title() {
-        if let Some(l) = &g.luc {
-            t.put("Luc", l.b.cx() - cam, l.b.y - 5.0, 6.0, WHITE, true);
-        }
         for p in &g.fx.pops {
             let a = (1.4 - p.t).clamp(0.0, 1.0);
             t.put(&p.text, p.x - cam, p.y, 8.0, Color::new(p.col.r, p.col.g, p.col.b, a), true);
@@ -1739,21 +1437,20 @@ pub fn draw_texts(g: &Game, t: &Txt) {
     }
     let blink = (g.time * 3.0) as i32 % 2 == 0;
     // Petit « C » discret : le menu des cheats.
-    if matches!(g.state, State::Title | State::Play) {
+    if g.state == State::Play {
         t.put("C", 5.0, 266.0, 6.5, Color::new(1.0, 1.0, 1.0, 0.45), false);
     }
     match g.state {
         State::Cheats => {
-            let (pw, ph) = (250.0, 168.0);
-            let (px, py) = ((VW - pw) / 2.0, 46.0);
+            let (pw, ph) = (250.0, 153.0);
+            let (px, py) = ((VW - pw) / 2.0, (VH - ph) / 2.0);
             draw_rectangle(t.ox + px * t.s, t.oy + py * t.s, pw * t.s, ph * t.s, Color::new(0.03, 0.03, 0.1, 0.88));
             draw_rectangle_lines(t.ox + px * t.s, t.oy + py * t.s, pw * t.s, ph * t.s, 2.0 * t.s, gold);
             t.put("CHEATS", VW / 2.0, py + 24.0, 20.0, gold, true);
             let yn = |b: bool| if b { "OUI" } else { "NON" };
-            let rows = [
+            let rows: [String; CHEATS] = [
                 format!("Niveau : {}", if g.cheat_stage == 2 { "2 — Marseille 2099" } else { "1 — Le Vieux-Port" }),
                 format!("Invincibilité : {}", yn(g.invincible)),
-                format!("Luc la Quenelle : {}", yn(g.cheat_luc)),
                 format!("Arme 1 : {}", g.cheat_w1.map_or("normale", |w| w.name())),
                 match g.cheat_w1 {
                     Some(_) => format!("Arme 2 : {}", g.cheat_w2.map_or("aucune", |w| w.name())),
@@ -1768,55 +1465,25 @@ pub fn draw_texts(g: &Game, t: &Txt) {
             }
             let hint = match g.cheat_sel {
                 0 if g.cheat_from == State::Play => "Gauche / Droite : changer de niveau (en refermant, ou Entrée tout de suite)",
-                0 => "Gauche / Droite : niveau de départ      Entrée : le lancer tout de suite",
-                1 => "Entrée : activer / désactiver (Gopal et Luc)",
-                2 => "Entrée : un coéquipier IA vient aider Gopal",
-                3 => "Gauche / Droite : arme de départ (« normale » = sans cheat)",
-                4 if g.cheat_w1.is_none() => "Choisis d'abord une arme 1",
-                4 => "Gauche / Droite : seconde arme portée",
+                0 => "Gauche / Droite pour le niveau, Entrée pour choisir le personnage",
+                1 => "Entrée pour activer ou désactiver l'invincibilité",
+                2 => "Gauche / Droite pour changer d'arme de départ",
+                3 if g.cheat_w1.is_none() => "Choisis d'abord une arme 1",
+                3 => "Gauche / Droite pour changer de seconde arme",
                 _ => "Munitions illimitées, les armes ramassées sont refusées",
             };
-            t.put(hint, VW / 2.0, py + 144.0, 7.0, rgb(190, 255, 170), true);
+            t.put(hint, VW / 2.0, py + 129.0, 7.0, rgb(190, 255, 170), true);
             let close = match pad::kind() {
                 Some(_) => format!("Haut / Bas : choisir      C, Échap ou {} : fermer", pad::name(B::Circle)),
                 None => "Haut / Bas : choisir      C ou Échap : fermer".to_string(),
             };
-            t.put(&close, VW / 2.0, py + 158.0, 6.5, WHITE, true);
+            t.put(&close, VW / 2.0, py + 143.0, 6.5, WHITE, true);
         }
         State::Title => {
             let ink = rgb(22, 18, 0);
             t.put("de Nice", 262.0, 203.0, 30.0, ink, true);
             t.put(&format!("Record : {}", g.hiscore), VW / 2.0, 16.0, 9.0, ink, true);
-            if blink {
-                let start = match pad::kind() {
-                    Some(_) => format!("APPUIE SUR ENTRÉE (ou {})", pad::name(B::Cross)),
-                    None => "APPUIE SUR ENTRÉE".to_string(),
-                };
-                t.put(&start, VW / 2.0, 224.0, 13.0, WHITE, true);
-            }
-            let pad_line = format!(
-                "Manette : stick = bouger   •   {} = sauter   •   {}/{} = tirer   •   {} = arme   •   {} = figure   •   {}/{} = viser   •   {} = pause",
-                pad::name(B::Cross),
-                pad::name(B::Square),
-                pad::name(B::R2),
-                pad::name(B::Circle),
-                pad::name(B::Triangle),
-                pad::name(B::L1),
-                pad::name(B::R1),
-                pad::name(B::Start),
-            );
-            let mut lines = vec![
-                "Flèches : courir et viser (8 directions)   —   Bas : se coucher   —   Maj : viser sur place   —   X : tirer   —   B : changer d'arme",
-                "ESPACE : sauter (2 fois = double saut)   —   Bas + saut : descendre d'un auvent",
-                "V : figure en trottinette (seul, + Haut, + Bas)   —   Trottinette : écrase les ennemis   —   P : pause   —   M : son   —   F : plein écran",
-                "Joint = bonus fumette   •   Bouteille = bonus bon-glouglou   •   Pan bagnat = cœur",
-            ];
-            if pad::kind().is_some() {
-                lines.insert(3, &pad_line);
-            }
-            for (i, l) in lines.iter().enumerate() {
-                t.put(l, VW / 2.0, 234.5 + i as f32 * 8.0, 6.0, WHITE, true);
-            }
+            t.put(concat!("v", env!("CARGO_PKG_VERSION")), VW / 2.0, VH - 10.0, 8.0, ink, true);
         }
         State::Pause => {
             t.put("PAUSE", VW / 2.0, 120.0, 34.0, WHITE, true);
@@ -1855,7 +1522,12 @@ pub fn draw_texts(g: &Game, t: &Txt) {
         }
         State::Victory => {
             t.put("CAMILLE EST VAINCUE !", VW / 2.0, 90.0, 34.0, gold, true);
-            t.put("Elle a rétréci et file se cacher. Gopal peut enfin rentrer à Nice.", VW / 2.0, 116.0, 10.0, WHITE, true);
+            let ending = match g.p.hero {
+                Hero::Gopal => "Elle a rétréci et file se cacher. Gopal peut enfin rentrer à Nice.",
+                Hero::Luc => "Elle a rétréci et file se cacher. Luc peut enfin rentrer à Nice.",
+                Hero::Sony => "Elle a rétréci et file se cacher. Sony peut enfin rentrer chez elle !",
+            };
+            t.put(ending, VW / 2.0, 116.0, 10.0, WHITE, true);
             t.put(&format!("Score final : {}", g.score), VW / 2.0, 146.0, 16.0, WHITE, true);
             if g.new_record {
                 t.put("NOUVEAU RECORD !", VW / 2.0, 168.0, 12.0, gold, true);

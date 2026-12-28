@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gopal de Nice
+Comment=Panique à Marseille — action et plateformes en trottinette
+Exec=gopal-de-nice
+Icon=gopaldenice
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=Marseille;trottinette;plateformes;

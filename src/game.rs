@@ -1,8 +1,8 @@
-//! Logique de jeu : Gopal, ennemis, tirs, bonus, trottinette, enchaînement des états.
+//! Logique de jeu : joueur, ennemis, tirs, bonus, trottinette, enchaînement des états.
 
-use crate::audio::Sfx;
+use crate::audio::{Music, Sfx};
 use crate::boss::{BState, Boss};
-use crate::camille::{Camille, CROTTE_GRAV};
+use crate::camille::{Camille, CROTTE_GRAV, CROTTE_RADIUS, CROTTE_XL_RADIUS};
 use crate::level::*;
 use crate::pad::{self, B};
 use macroquad::prelude::*;
@@ -12,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 pub const VW: f32 = 480.0;
 pub const VH: f32 = 270.0;
 pub const GRAV: f32 = 800.0;
-/// Taille de Gopal (boîte de collision).
+/// Taille du joueur (boîte de collision).
 pub const PW: f32 = 14.0;
 pub const PH: f32 = 41.0;
 /// Figures de trottinette : (nom, points, durée).
@@ -113,7 +113,7 @@ pub const FLAME_RANGE: f32 = VW / 2.0;
 pub const FLAME_SPEED: f32 = 240.0;
 /// Demi-ouverture du cône, en radians.
 pub const FLAME_SPREAD: f32 = 0.13;
-/// Échelle du dessin de Gopal (repère du corps → unités de jeu).
+/// Échelle du dessin du joueur (repère du corps → unités de jeu).
 pub const GS: f32 = 1.45;
 /// Longueur épaule → bout du canon, dans le repère du corps.
 pub const GUN_REACH: f32 = 16.0;
@@ -136,7 +136,7 @@ impl Shot {
     pub fn new(kind: ShotKind, x: f32, y: f32, vx: f32, vy: f32) -> Shot {
         use ShotKind::*;
         let (life, foe, dmg, r) = match kind {
-            // Tirs de Gopal : aucune portée limite, ils filent jusqu'au bord de l'écran.
+            // Tirs du joueur : aucune portée limite, ils filent jusqu'au bord de l'écran.
             Olive => (f32::INFINITY, false, 1, 2.0),
             Pastis => (f32::INFINITY, false, 1, 3.0),
             Sardine => (f32::INFINITY, false, 2, 3.5),
@@ -148,8 +148,8 @@ impl Shot {
             Onde => (1.8, true, 1, 6.0),
             // Durée de vie recalculée au tir pour que la flamme s'éteigne à un demi-écran.
             Flamme => (1.0, false, 1, 3.0),
-            Crotte => (5.0, true, 1, 5.0),
-            CrotteXL => (6.0, true, 1, 9.0),
+            Crotte => (5.0, true, 1, CROTTE_RADIUS),
+            CrotteXL => (6.0, true, 1, CROTTE_XL_RADIUS),
         };
         Shot { x, y, vx, vy, kind, life, foe, dmg, r, hit_cd: 0.0, dead: false }
     }
@@ -217,7 +217,47 @@ pub struct Pickup {
     pub dead: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hero {
+    Gopal,
+    Luc,
+    Sony,
+}
+
+impl Hero {
+    pub const PLAYABLE: [Self; 3] = [Self::Gopal, Self::Luc, Self::Sony];
+
+    fn cycle(self, right: bool) -> Self {
+        let n = Self::PLAYABLE.len();
+        let pos = Self::PLAYABLE.iter().position(|&hero| hero == self).unwrap();
+        Self::PLAYABLE[(pos + if right { 1 } else { n - 1 }) % n]
+    }
+
+    pub fn intro_duration(self) -> f32 {
+        match self {
+            Self::Gopal => 18.0,
+            Self::Luc => 14.0,
+            Self::Sony => 16.0,
+        }
+    }
+
+    fn jump_factor(self) -> f32 {
+        match self {
+            Self::Gopal => 1.3,
+            Self::Luc | Self::Sony => 1.0,
+        }
+    }
+
+    fn fire_rate(self) -> f32 {
+        match self {
+            Self::Gopal | Self::Sony => 1.0,
+            Self::Luc => 1.5,
+        }
+    }
+}
+
 pub struct Player {
+    pub hero: Hero,
     pub b: Body,
     pub face: f32,
     pub aim: (f32, f32),
@@ -244,6 +284,7 @@ pub struct Player {
     pub other: Option<Weapon>,
     pub ammo: [i32; 5],
     pub scooter: bool,
+    pub flying: bool,
     /// Figure en cours : (index dans TRICKS, temps écoulé).
     pub trick: Option<(usize, f32)>,
     /// Figures réussies depuis le décollage.
@@ -268,8 +309,10 @@ pub struct Player {
 }
 
 impl Player {
-    fn new(x: f32, y: f32) -> Player {
+    fn new(hero: Hero) -> Player {
+        let (x, y) = (40.0, FLOOR - PH);
         Player {
+            hero,
             b: Body { x, y, w: PW, h: PH, ..Default::default() },
             face: 1.0,
             aim: (1.0, 0.0),
@@ -288,6 +331,7 @@ impl Player {
             other: None,
             ammo: [0; 5],
             scooter: false,
+            flying: false,
             trick: None,
             combo: Vec::new(),
             fumette: 0.0,
@@ -306,7 +350,6 @@ impl Player {
             launched: false,
         }
     }
-    /// Épaule d'où partent les tirs : à ras du sol quand Gopal est couché.
     /// Ramassage d'une arme : déjà portée, elle gagne des munitions ; sinon elle occupe
     /// l'emplacement libre, ou remplace l'arme en main si les deux sont pris.
     /// Renvoie `false` si les armes sont verrouillées.
@@ -371,9 +414,21 @@ impl Player {
     /// Pose dans le repère du corps : (pied avant, pied arrière, hauteur des hanches, inclinaison).
     pub fn pose(&self, time: f32) -> ((f32, f32), (f32, f32), f32, f32) {
         let run = self.b.on_ground && self.b.vx.abs() > 12.0 && !self.scooter;
-        let ph = self.dist * 0.23;
-        let foot = |a: f32| (a.sin() * 6.5, -(a.cos().max(0.0)) * 4.5);
-        if self.scooter {
+        // Un cycle par 34 unités locales. Pendant l'appui, le pied recule
+        // exactement à la vitesse du sol, puis revient en arc de cercle.
+        let phase = (self.dist / (34.0 * GS) * (self.b.vx * self.face).signum()).rem_euclid(1.0);
+        let foot = |t: f32| {
+            if t < 0.36 {
+                (34.0 * (0.18 - t), 0.0)
+            } else {
+                let u = (t - 0.36) / 0.64;
+                let lift = (PI * u).sin();
+                (-6.12 * (PI * u).cos() - 2.2 * (TAU * u).sin(), -5.0 * lift * lift * (1.3 - u))
+            }
+        };
+        if self.flying {
+            ((0.0, 0.0), (0.0, 0.0), -11.0, 0.0)
+        } else if self.scooter {
             ((-4.0, 0.0), (3.0, 0.0), -9.5 + (time * 9.0).sin() * 0.2, 1.2)
         } else if self.crouch {
             ((-1.7, 0.0), (1.7, -0.8), -11.0, 0.0)
@@ -384,7 +439,8 @@ impl Player {
                 ((-3.5, -0.5), (3.0, -3.0), -11.0, 0.0)
             }
         } else if run {
-            (foot(ph), foot(ph + PI), -10.6 - (ph * 2.0).cos() * 0.8, 1.8)
+            let bob = ((phase - 0.18) * TAU * 2.0).cos();
+            (foot(phase), foot((phase + 0.5).fract()), -10.6 + bob * 0.7, 1.8)
         } else {
             ((-3.0, 0.0), (3.0, 0.0), -11.0 + (time * 3.0).sin() * 0.35, 0.0)
         }
@@ -408,7 +464,7 @@ impl Player {
     /// transformations que le dessin (pivot, figure, miroir, échelle, buste).
     pub fn body_to_world(&self, q: (f32, f32)) -> (f32, f32) {
         let (rot, body_rot, _) = self.rots();
-        let lift = if self.scooter { 4.0 } else { 0.0 };
+        let lift = if self.scooter && !self.flying { 4.0 } else { 0.0 };
         let pivot = vec2(self.b.cx(), self.b.bottom() - if self.crouch { 6.5 } else { 17.0 });
         let mut v = vec2(q.0, q.1 + 9.0);
         v = Vec2::from_angle(body_rot).rotate(v);
@@ -441,6 +497,8 @@ impl Player {
 #[derive(Clone, Copy, PartialEq)]
 pub enum State {
     Title,
+    SelectHero,
+    Intro,
     Play,
     Pause,
     Dead,
@@ -453,9 +511,9 @@ pub enum State {
 }
 
 /// Lignes du menu des cheats.
-pub const CHEATS: usize = 6;
+pub const CHEATS: usize = 5;
 
-/// Commandes d'un personnage pour une image : clavier pour Gopal, IA pour Luc.
+/// Commandes du joueur pour une image.
 #[derive(Clone, Copy, Default)]
 struct Input {
     l: bool,
@@ -467,14 +525,13 @@ struct Input {
     fire: bool,
     trick: bool,
     swap: bool,
-    /// Visée imposée (IA) : permet de tirer en diagonale sans bouger.
+    /// Visée sur place : permet de tirer en diagonale sans bouger.
     aim: Option<(f32, f32)>,
-    ai: bool,
 }
 
 impl Input {
     /// Clavier, visée à la Contra III : les flèches orientent le tir sur 8 directions.
-    /// Maj maintenue bloque Gopal sur place pour viser librement (diagonales à l'arrêt).
+    /// Maj maintenue bloque le joueur sur place pour viser librement (diagonales à l'arrêt).
     fn keys() -> Input {
         let (l, r, u, d) = (
             is_key_down(KeyCode::Left) || pad::down(B::Left),
@@ -493,7 +550,6 @@ impl Input {
             trick: is_key_pressed(KeyCode::V) || pad::pressed(B::Triangle),
             swap: is_key_pressed(KeyCode::B) || is_key_pressed(KeyCode::Tab) || pad::pressed(B::Circle),
             aim: None,
-            ai: false,
         };
         let lock = is_key_down(KeyCode::LeftShift)
             || is_key_down(KeyCode::RightShift)
@@ -543,13 +599,6 @@ pub struct Game {
     pub test: bool,
     pub invincible: bool,
     pub quit: bool,
-    /// Cheat « Luc la Quenelle » : un second joueur piloté par l'IA.
-    pub cheat_luc: bool,
-    pub luc: Option<Player>,
-    /// Temps avant le retour de Luc après un K.O.
-    luc_ko: f32,
-    luc_hit: bool,
-    luc_jcd: f32,
     pub cheat_sel: usize,
     /// Cheat : niveau à lancer.
     pub cheat_stage: u8,
@@ -574,6 +623,9 @@ fn approach(v: f32, target: f32, d: f32) -> f32 {
 }
 
 fn hiscore_path() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    #[cfg(not(windows))]
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))?;
@@ -596,7 +648,7 @@ impl Game {
             state: State::Title,
             state_t: 0.0,
             level: Level::build(1),
-            p: Player::new(40.0, FLOOR - PH),
+            p: Player::new(Hero::Gopal),
             enemies: Vec::new(),
             shots: Vec::new(),
             picks: Vec::new(),
@@ -617,11 +669,6 @@ impl Game {
             test,
             invincible: false,
             quit: false,
-            cheat_luc: false,
-            luc: None,
-            luc_ko: 0.0,
-            luc_hit: false,
-            luc_jcd: 0.0,
             cheat_sel: 0,
             cheat_stage: 1,
             cheat_w1: None,
@@ -632,6 +679,7 @@ impl Game {
             cheat_from: State::Title,
         };
         g.populate();
+        g.fx.sfx.music(Some(Music::Menu));
         g
     }
 
@@ -660,14 +708,14 @@ impl Game {
 
     /// Retour à zéro complet (score, vies), au niveau 1.
     fn reset(&mut self) {
-        self.p = Player::new(40.0, FLOOR - PH);
+        self.p = Player::new(self.p.hero);
         self.score = 0;
         self.olives = 0;
         self.new_record = false;
         self.load_stage(1);
     }
 
-    /// Charge un niveau : décor, ennemis, Gopal au départ. Le joueur garde ses vies et ses armes.
+    /// Charge un niveau : décor, ennemis, joueur au départ. Le joueur garde ses vies et ses armes.
     fn load_stage(&mut self, stage: u8) {
         if self.stage != stage || self.level.stage != stage {
             self.level = Level::build(stage);
@@ -681,10 +729,9 @@ impl Game {
         p.check = (p.b.x, p.b.y);
         p.safe = p.check;
         p.trick = None;
+        p.flying = false;
         p.flame = 0.0;
         p.flame_hist.clear();
-        self.luc = None;
-        self.luc_ko = 0.0;
         self.populate();
         self.shots.clear();
         self.fx.parts.clear();
@@ -702,11 +749,30 @@ impl Game {
         }
     }
 
+    fn return_to_title(&mut self) {
+        self.reset();
+        self.state = State::Title;
+        self.state_t = 0.0;
+        self.fx.sfx.music(Some(Music::Menu));
+    }
+
     fn enter_stage(&mut self) {
         self.state = State::Play;
         self.state_t = 0.0;
         self.banner = (Self::stage_name(self.stage).to_string(), 3.0);
-        self.fx.sfx.music(Some(if self.stage == 2 { 2 } else { 0 }));
+        self.fx.sfx.music(Some(Music::Level));
+    }
+
+    fn confirm_hero(&mut self) {
+        self.state = State::Intro;
+        self.state_t = 0.0;
+        self.fx.sfx.music(Some(Music::Intro(self.p.hero)));
+    }
+
+    fn update_intro(&mut self, skip: bool) {
+        if skip || self.state_t >= self.p.hero.intro_duration() {
+            self.start();
+        }
     }
 
     /// Nouvelle partie, au niveau de départ choisi dans les cheats (1 par défaut).
@@ -733,7 +799,7 @@ impl Game {
         self.enter_stage();
     }
 
-    /// Équipe Gopal des armes choisies dans les cheats (si une arme 1 est imposée).
+    /// Équipe le joueur des armes choisies dans les cheats (si une arme 1 est imposée).
     fn apply_cheat_arms(&mut self) {
         if let Some(w1) = self.cheat_w1 {
             self.p.set_weapons(w1, self.cheat_w2);
@@ -803,6 +869,8 @@ impl Game {
         // Manette : Croix / Options valident dans les menus, Rond y fait retour, Options met en pause.
         let pad_ok = pad::pressed(B::Cross) || pad::pressed(B::Start);
         let pad_back = pad::pressed(B::Circle);
+        let left = is_key_pressed(KeyCode::Left) || pad::pressed(B::Left);
+        let right = is_key_pressed(KeyCode::Right) || pad::pressed(B::Right);
         if (is_key_pressed(KeyCode::C) || pad::pressed(B::Select)) && matches!(self.state, State::Title | State::Play) {
             self.cheat_from = self.state;
             self.state = State::Cheats;
@@ -830,14 +898,12 @@ impl Game {
                 if is_key_pressed(KeyCode::Up) || pad::pressed(B::Up) {
                     self.cheat_sel = (self.cheat_sel + CHEATS - 1) % CHEATS;
                 }
-                let left = is_key_pressed(KeyCode::Left) || pad::pressed(B::Left);
-                let right = is_key_pressed(KeyCode::Right) || pad::pressed(B::Right);
                 let side = left || right;
                 // Gauche recule dans la liste, Droite et Entrée avancent.
                 let step = if left { -1 } else if right || enter { 1 } else { 0 };
                 let in_game = self.cheat_from == State::Play;
                 match self.cheat_sel {
-                    // Choix du niveau : Gauche / Droite le choisit, Entrée le lance.
+                    // Choix du niveau de départ ou changement de niveau en partie.
                     0 => {
                         if side {
                             self.cheat_stage = 3 - self.cheat_stage;
@@ -846,7 +912,7 @@ impl Game {
                             if in_game {
                                 self.switch_stage(self.cheat_stage);
                             } else {
-                                self.start_stage(self.cheat_stage);
+                                self.state = State::SelectHero;
                             }
                         }
                     }
@@ -856,11 +922,6 @@ impl Game {
                         }
                     }
                     2 => {
-                        if enter || side {
-                            self.cheat_luc = !self.cheat_luc;
-                        }
-                    }
-                    3 => {
                         if step != 0 {
                             self.cheat_w1 = Self::cycle_weapon(self.cheat_w1, step, None);
                             if self.cheat_w1.is_some() && self.cheat_w1 == self.cheat_w2 {
@@ -871,7 +932,7 @@ impl Game {
                             }
                         }
                     }
-                    4 => {
+                    3 => {
                         if step != 0 && self.cheat_w1.is_some() {
                             self.cheat_w2 = Self::cycle_weapon(self.cheat_w2, step, self.cheat_w1);
                             if in_game {
@@ -888,18 +949,32 @@ impl Game {
             }
             State::Title => {
                 if enter || pad_ok {
-                    self.start();
+                    self.state = State::SelectHero;
                 } else if esc {
                     self.quit = true;
                 }
+            }
+            State::SelectHero => {
+                if esc || pad_back {
+                    self.state = State::Title;
+                    return;
+                }
+                if left != right {
+                    self.p.hero = self.p.hero.cycle(right);
+                }
+                if enter || pad_ok {
+                    self.confirm_hero();
+                }
+            }
+            State::Intro => {
+                let skip = enter || pad_ok || esc || pad_back || is_key_pressed(KeyCode::Space);
+                self.update_intro(skip && !self.test);
             }
             State::Pause => {
                 if esc || is_key_pressed(KeyCode::P) || enter || pad_ok || pad_back {
                     self.state = State::Play;
                 } else if is_key_pressed(KeyCode::Q) || pad::pressed(B::Triangle) {
-                    self.fx.sfx.music(None);
-                    self.reset();
-                    self.state = State::Title;
+                    self.return_to_title();
                 }
             }
             State::StageClear => {
@@ -911,8 +986,7 @@ impl Game {
             State::GameOver | State::Victory => {
                 self.update_fx(dt);
                 if (enter || pad_ok) && self.state_t > 1.0 {
-                    self.reset();
-                    self.state = State::Title;
+                    self.return_to_title();
                 }
             }
             State::Dead => {
@@ -950,6 +1024,7 @@ impl Game {
         p.invuln = 2.0;
         p.stun = 0.0;
         p.scooter = false;
+        p.flying = false;
         p.trick = None;
         p.combo.clear();
         p.fumette = 0.0;
@@ -965,7 +1040,7 @@ impl Game {
     }
 
     fn step(&mut self, dt: f32) {
-        // La fumette ralentit le monde, pas Gopal.
+        // La fumette ralentit le monde, pas le joueur.
         let wdt = if self.p.fumette > 0.0 { dt * 0.5 } else { dt };
         self.p.locked = self.cheat_lock;
         let mut inp = Input::keys();
@@ -980,7 +1055,6 @@ impl Game {
             inp.aim = Some(aim);
         }
         self.update_player(dt, inp);
-        self.update_luc(dt);
         self.update_enemies(wdt);
         let mut hurt = self.update_shots(dt, wdt);
         hurt |= self.contacts();
@@ -989,9 +1063,6 @@ impl Game {
         self.reap();
         if hurt {
             self.hurt_player();
-        }
-        if std::mem::take(&mut self.luc_hit) {
-            self.hurt_luc();
         }
         self.update_fx(dt);
 
@@ -1030,7 +1101,7 @@ impl Game {
         let (jump_p, jump_h) = (inp.jump_p, inp.jump_h);
         let dx = (r as i32 - l as i32) as f32;
 
-        for t in [&mut p.fumette, &mut p.glouglou, &mut p.invuln, &mut p.stun, &mut p.boost, &mut p.fire_cd, &mut p.drop_t] {
+        for t in [&mut p.fumette, &mut p.glouglou, &mut p.invuln, &mut p.stun, &mut p.boost, &mut p.drop_t] {
             *t = (*t - dt).max(0.0);
         }
         p.anim += dt;
@@ -1061,7 +1132,9 @@ impl Game {
         }
 
         // Déplacement horizontal.
-        let mut maxv = if p.scooter { 175.0 } else { 105.0 };
+        let broom = p.hero == Hero::Sony && jump_h && !stunned && !p.launched
+            && p.trick.is_none() && p.drop_t <= 0.0;
+        let mut maxv = if p.scooter { 175.0 } else if broom { 150.0 } else { 105.0 };
         if p.glouglou > 0.0 {
             maxv *= 1.25;
         }
@@ -1082,16 +1155,16 @@ impl Game {
             if d && on_plat && !p.scooter {
                 p.drop_t = 0.2;
             } else {
-                p.b.vy = if p.scooter { -330.0 } else { -310.0 };
+                p.b.vy = p.hero.jump_factor() * if p.scooter { -330.0 } else { -310.0 };
                 fx.play("jump");
             }
             p.jump_buf = 0.0;
             p.coyote = 0.0;
-        } else if jump_p && !p.b.on_ground && p.air_jump && !stunned {
+        } else if jump_p && !p.b.on_ground && p.air_jump && !stunned && p.hero != Hero::Sony {
             // Double saut : une seule impulsion en l'air, rechargée au sol.
             p.air_jump = false;
             p.launched = false;
-            p.b.vy = if p.scooter { -300.0 } else { -280.0 };
+            p.b.vy = p.hero.jump_factor() * if p.scooter { -300.0 } else { -280.0 };
             p.jump_buf = 0.0;
             fx.burst(p.b.cx(), p.b.bottom(), 6, WHITE, 50.0);
             fx.play("jump");
@@ -1099,10 +1172,30 @@ impl Game {
         if !jump_h && p.b.vy < -120.0 && !p.launched {
             p.b.vy = -120.0;
         }
-        let g = if p.fumette > 0.0 { GRAV * 0.6 } else { GRAV };
-        p.b.vy = (p.b.vy + g * dt).min(420.0);
+        // Sony garde son élan au décollage. Saut maintenu, le balai se stabilise
+        // à l'altitude atteinte et Haut/Bas permettent de changer de hauteur.
+        let flying = broom && !p.b.on_ground;
+        if flying {
+            if !p.flying {
+                fx.burst(p.b.cx(), p.b.cy(), 8, VIOLET, 52.0);
+                fx.play("trick");
+            }
+            p.jump_buf = 0.0;
+            p.coyote = 0.0;
+            let climb = (d as i32 - u as i32) as f32 * 128.0;
+            p.b.vy = approach(p.b.vy, climb, 760.0 * dt);
+        } else {
+            let g = if p.fumette > 0.0 { GRAV * 0.6 } else { GRAV };
+            p.b.vy = (p.b.vy + g * dt).min(420.0);
+        }
+        p.flying = flying;
         let was_ground = p.b.on_ground;
         level.step(&mut p.b, dt, p.drop_t > 0.0);
+        // Le double saut depuis un auvent peut dépasser le haut de l'écran.
+        if p.b.y < 0.0 {
+            p.b.y = 0.0;
+            p.b.vy = 0.0;
+        }
         if (boss.is_some() || camille.is_some()) && p.b.x < ARENA_X {
             p.b.x = ARENA_X;
         }
@@ -1115,6 +1208,7 @@ impl Game {
             }
         }
         if p.b.on_ground {
+            p.flying = false;
             p.dist += p.b.vx.abs() * dt;
             p.air_jump = true;
         }
@@ -1136,7 +1230,7 @@ impl Game {
 
         // Freestyle en trottinette.
         if p.scooter {
-            if !p.b.on_ground && p.trick.is_none() && inp.trick && !stunned {
+            if !p.b.on_ground && !p.flying && p.trick.is_none() && inp.trick && !stunned {
                 let k = if d {
                     2
                 } else if u {
@@ -1194,15 +1288,18 @@ impl Game {
             }
         }
 
-        // Tir dans 8 directions.
+        // En tir continu, reporter la fraction d'image écoulée depuis le tir prévu.
+        if p.fire_cd > 0.0 {
+            p.fire_cd -= dt;
+        }
         if inp.fire && p.fire_cd <= 0.0 && !stunned {
             let (ax, ay) = p.aim;
             let (mx, my) = p.muzzle();
-            match p.weapon {
+            let interval = match p.weapon {
                 Weapon::Olive => {
                     shots.push(Shot::new(ShotKind::Olive, mx, my, ax * 300.0, ay * 300.0));
-                    p.fire_cd = 0.14;
                     fx.play("shoot");
+                    0.14
                 }
                 Weapon::Pastis => {
                     let a0 = ay.atan2(ax);
@@ -1210,18 +1307,18 @@ impl Game {
                         let a = a0 + da;
                         shots.push(Shot::new(ShotKind::Pastis, mx, my, a.cos() * 290.0, a.sin() * 290.0));
                     }
-                    p.fire_cd = 0.2;
                     fx.play("pastis");
+                    0.2
                 }
                 Weapon::Sardine => {
                     shots.push(Shot::new(ShotKind::Sardine, mx, my, ax * 340.0, ay * 340.0));
-                    p.fire_cd = 0.18;
                     fx.play("sardine");
+                    0.18
                 }
                 Weapon::Petanque => {
                     shots.push(Shot::new(ShotKind::Boule, mx, my, ax * 210.0 + p.b.vx * 0.3, ay * 210.0 - 110.0));
-                    p.fire_cd = 0.42;
                     fx.play("boule");
+                    0.42
                 }
                 Weapon::Flamme => {
                     // Particules invisibles qui portent les dégâts ; le cône est dessiné à part.
@@ -1230,13 +1327,14 @@ impl Game {
                     let mut s = Shot::new(ShotKind::Flamme, mx, my, a.cos() * v, a.sin() * v);
                     s.life = FLAME_RANGE / v;
                     shots.push(s);
-                    p.fire_cd = 0.05;
                     p.flame_snd += 1;
                     if p.flame_snd % 3 == 0 {
                         fx.play("flamme");
                     }
+                    0.05
                 }
-            }
+            };
+            p.fire_cd += interval / p.hero.fire_rate();
             p.muzzle = 0.07;
             if p.weapon != Weapon::Olive && !p.locked {
                 let i = p.weapon.idx();
@@ -1246,6 +1344,8 @@ impl Game {
                     fx.pop(p.b.cx(), p.b.y - 6.0, "Plus de munitions !", WHITE);
                 }
             }
+        } else {
+            p.fire_cd = p.fire_cd.max(0.0);
         }
 
         // Cône du lance-flammes : il s'allonge à la vitesse du jet (les murs le coupent au dessin).
@@ -1286,7 +1386,7 @@ impl Game {
             p.safe = (p.b.x, p.b.y);
         }
         for c in checks.iter_mut() {
-            if !inp.ai && !c.2 && (p.b.cx() - c.0).abs() < 12.0 && (p.b.bottom() - c.1).abs() < 40.0 {
+            if !c.2 && (p.b.cx() - c.0).abs() < 12.0 && (p.b.bottom() - c.1).abs() < 40.0 {
                 c.2 = true;
                 p.check = (c.0 - PW / 2.0, c.1 - PH);
                 fx.pop(c.0, c.1 - 40.0, "POINT DE PASSAGE", WHITE);
@@ -1303,9 +1403,10 @@ impl Game {
         }
 
         // Plouf dans le port.
-        if !inp.ai && p.b.y > VH + 10.0 {
+        if p.b.y > VH + 10.0 {
             fx.burst(p.b.cx(), VH - 30.0, 16, Color::from_rgba(150, 200, 255, 255), 130.0);
             fx.play("crash");
+            p.flying = false;
             p.b.x = p.safe.0;
             p.b.y = p.safe.1;
             p.b.vx = 0.0;
@@ -1319,177 +1420,6 @@ impl Game {
                     self.kill_player();
                 }
             }
-        }
-    }
-
-    /// Luc la Quenelle : apparition, synchronisation avec Gopal, IA puis même simulation que Gopal.
-    fn update_luc(&mut self, dt: f32) {
-        if !self.cheat_luc {
-            self.luc = None;
-            self.luc_ko = 0.0;
-            return;
-        }
-        self.luc_jcd -= dt;
-        let beside = (self.p.b.x - self.p.face * 24.0, self.p.b.y - 12.0);
-        if self.luc.is_none() {
-            self.luc_ko -= dt;
-            if self.luc_ko > 0.0 {
-                return;
-            }
-            let mut l = Player::new(beside.0, beside.1);
-            l.invuln = 1.5;
-            self.fx.burst(l.b.cx(), l.b.cy(), 14, WHITE, 90.0);
-            self.fx.pop(l.b.cx(), l.b.y - 8.0, "Luc la Quenelle !", GOLD);
-            self.luc = Some(l);
-        }
-        let mut l = self.luc.take().unwrap();
-        // Luc partage l'arme, la trottinette et les bonus de Gopal (munitions offertes).
-        l.weapon = self.p.weapon;
-        l.other = None;
-        l.ammo = [999; 5];
-        l.scooter = self.p.scooter && l.stun <= 0.0;
-        l.fumette = self.p.fumette;
-        l.glouglou = self.p.glouglou;
-        // Tombé à l'eau ou semé : il réapparaît à côté de Gopal.
-        let lx = l.b.cx();
-        if l.b.y > VH + 10.0 || lx < self.cam_x - 30.0 || lx > self.cam_x + VW + 30.0 {
-            l.b.x = beside.0;
-            l.b.y = beside.1;
-            l.b.vx = 0.0;
-            l.b.vy = 0.0;
-            self.fx.burst(l.b.cx(), l.b.cy(), 10, WHITE, 80.0);
-        }
-        let inp = self.luc_think(&l);
-        std::mem::swap(&mut self.p, &mut l);
-        self.update_player(dt, inp);
-        std::mem::swap(&mut self.p, &mut l);
-        self.luc = Some(l);
-    }
-
-    /// IA de Luc : vise l'ennemi le plus proche (ou la tête du boss), sinon suit Gopal ;
-    /// saute les trous, les murs et les ennemis au contact.
-    fn luc_think(&mut self, l: &Player) -> Input {
-        let g = &self.p;
-        let (lx, ly) = (l.b.cx(), l.b.y + 15.0);
-        let bottom = l.b.bottom();
-        let mut tgt: Option<(f32, f32)> = None;
-        let mut best = 230.0f32;
-        let mut close = false;
-        for e in &self.enemies {
-            if e.dead || !e.active {
-                continue;
-            }
-            let (ex, ey) = (e.b.cx(), e.b.cy());
-            if ex < self.cam_x + 4.0 || ex > self.cam_x + VW - 4.0 {
-                continue;
-            }
-            let d = vec2(ex - lx, ey - ly).length();
-            if d < best {
-                best = d;
-                tgt = Some((ex, ey));
-            }
-            let walker = !matches!(e.kind, EKind::Gabian | EKind::Livreur);
-            close |= walker && (ex - lx).abs() < 30.0 && (e.b.bottom() - bottom).abs() < 20.0;
-        }
-        if let Some(b) = &self.boss {
-            if b.state == BState::Fight {
-                let (hx, hy, _) = b.head();
-                tgt = Some((hx, hy));
-            }
-        }
-        if let Some(c) = &self.camille {
-            if c.state == BState::Fight {
-                let (hx, hy, _) = c.head();
-                tgt = Some((hx, hy));
-            }
-        }
-
-        let mut inp = Input { ai: true, jump_h: true, ..Default::default() };
-        let mut want = g.b.cx() - g.face * 26.0;
-        if let Some((tx, ty)) = tgt {
-            let (dx, dy) = (tx - lx, ty - ly);
-            let s = if dx < 0.0 { -1.0 } else { 1.0 };
-            let (adx, ady) = (dx.abs(), dy.abs());
-            if ady < 12.0 {
-                inp.aim = Some((s, 0.0));
-                inp.fire = true;
-                want = tx - s * 90.0;
-            } else if dy < 0.0 && adx < 10.0 {
-                inp.aim = Some((0.0, -1.0));
-                inp.fire = true;
-                want = lx;
-            } else {
-                inp.aim = Some((s * 0.707, if dy < 0.0 { -0.707 } else { 0.707 }));
-                inp.fire = (adx - ady).abs() < 14.0;
-                want = tx - s * ady;
-            }
-        }
-        // Reste près de Gopal et dans l'écran.
-        want = want.clamp(g.b.cx() - 140.0, g.b.cx() + 140.0).clamp(self.cam_x + 14.0, self.cam_x + VW - 14.0);
-        let level = &self.level;
-        let floor_below = |x: f32, depth: f32| {
-            let mut y = bottom + 2.0;
-            while y < bottom + depth {
-                if level.floor_at(x, y) {
-                    return true;
-                }
-                y += 6.0;
-            }
-            false
-        };
-        let column_ok = |x: f32| (0..(VH as i32 / 8)).any(|i| level.floor_at(x, i as f32 * 8.0 + 4.0));
-        let dxm = want - lx;
-        let mut dir = if dxm > 8.0 {
-            1.0
-        } else if dxm < -8.0 {
-            -1.0
-        } else {
-            0.0
-        };
-        if !column_ok(want) && column_ok(lx) && l.b.on_ground {
-            // Ne va pas se poster au-dessus du vide.
-            dir = 0.0;
-        }
-        inp.r = dir > 0.0;
-        inp.l = dir < 0.0;
-
-        let gopal_above = tgt.is_none() && g.b.on_ground && g.b.bottom() < bottom - 20.0;
-        let mut jump = false;
-        if l.b.on_ground {
-            jump |= dir != 0.0 && (!floor_below(lx + dir * 12.0, 44.0) || l.b.hit_wall);
-            jump |= gopal_above && (g.b.cx() - lx).abs() < 70.0;
-            jump |= close;
-        } else if l.b.vy > 40.0 && l.air_jump {
-            jump |= !floor_below(lx, 260.0) || l.b.hit_wall || gopal_above;
-        }
-        inp.trick = l.scooter && !l.b.on_ground && l.b.vy < -200.0;
-        if jump && self.luc_jcd <= 0.0 {
-            inp.jump_p = true;
-            self.luc_jcd = 0.3;
-        }
-        inp
-    }
-
-    fn hurt_luc(&mut self) {
-        if self.test || self.invincible {
-            return;
-        }
-        let Some(l) = &mut self.luc else { return };
-        if l.invuln > 0.0 || l.glouglou > 0.0 {
-            return;
-        }
-        l.invuln = 1.5;
-        l.stun = 0.25;
-        l.b.vy = -170.0;
-        l.b.vx = -l.face * 90.0;
-        l.launched = true;
-        l.hearts -= 1;
-        self.fx.play("hurt");
-        if l.hearts <= 0 {
-            self.fx.burst(l.b.cx(), l.b.cy(), 24, WHITE, 140.0);
-            self.fx.pop(l.b.cx(), l.b.y - 8.0, "Luc est K.O. !", RED);
-            self.luc = None;
-            self.luc_ko = 8.0;
         }
     }
 
@@ -1509,10 +1439,11 @@ impl Game {
             return;
         }
         p.invuln = 1.5;
+        p.flying = false;
         p.b.vy = -170.0;
         p.launched = true;
         if p.scooter {
-            // La trottinette encaisse le coup à la place de Gopal.
+            // La trottinette encaisse le coup à la place du joueur.
             p.scooter = false;
             p.trick = None;
             p.combo.clear();
@@ -1588,7 +1519,7 @@ impl Game {
                     if e.cd <= 0.0 && on_screen {
                         let (sx, sy) = (ex + e.dir * 6.0, e.b.y + 6.0);
                         if e.kind == EKind::Bouliste && dist < 230.0 {
-                            // Tir en cloche calculé pour retomber sur Gopal.
+                            // Tir en cloche calculé pour retomber sur le joueur.
                             let t = 0.9;
                             let vx = (pcx - sx) / t;
                             let vy = ((pcy - sy) - 0.5 * 400.0 * t * t) / t;
@@ -1608,17 +1539,16 @@ impl Game {
         }
     }
 
-    /// Renvoie vrai si Gopal a été touché par un projectile.
+    /// Renvoie vrai si le joueur a été touché par un projectile.
     fn update_shots(&mut self, dt: f32, wdt: f32) -> bool {
-        let Game { shots, enemies, boss, camille, fx, level, p, cam_x, luc, luc_hit, .. } = self;
+        let Game { shots, enemies, boss, camille, fx, level, p, cam_x, .. } = self;
         let pr = p.hurt_rect();
-        let lr = luc.as_ref().map(|l| l.hurt_rect());
         let mut hurt = false;
         let mut booms: Vec<(f32, f32)> = Vec::new();
         // Crottes géantes qui éclatent au sol.
         let mut splits: Vec<(f32, f32)> = Vec::new();
 
-        // Les tirs de Gopal détruisent les boules de poils et les crottes.
+        // Les tirs du joueur détruisent les boules de poils et les crottes.
         for i in 0..shots.len() {
             if shots[i].foe || shots[i].dead {
                 continue;
@@ -1680,7 +1610,7 @@ impl Game {
                 continue;
             }
             let crotte = matches!(s.kind, ShotKind::Crotte | ShotKind::CrotteXL);
-            if crotte && s.vy > 0.0 && level.solid_at(s.x, s.y + s.r * 0.6) {
+            if crotte && s.vy > 0.0 && level.solid_at(s.x, s.y + s.r) {
                 // Splatch.
                 s.dead = true;
                 fx.burst(s.x, s.y, if s.kind == ShotKind::CrotteXL { 22 } else { 10 }, CROTTE, 90.0);
@@ -1706,11 +1636,6 @@ impl Game {
             if s.foe {
                 if grow(pr, s.r - 1.0).contains(pos) {
                     hurt = true;
-                    if s.kind != ShotKind::Onde {
-                        s.dead = true;
-                    }
-                } else if lr.map_or(false, |lr| grow(lr, s.r - 1.0).contains(pos)) {
-                    *luc_hit = true;
                     if s.kind != ShotKind::Onde {
                         s.dead = true;
                     }
@@ -1852,16 +1777,9 @@ impl Game {
         hurt
     }
 
-    /// Contacts Gopal / ennemis : saut sur la tête, charge bon-glouglou ou blessure.
+    /// Contacts joueur / ennemis : saut sur la tête, charge bon-glouglou ou blessure.
     fn contacts(&mut self) -> bool {
-        let Game { enemies, p, fx, luc, luc_hit, .. } = self;
-        if let Some(l) = luc {
-            *luc_hit |= Self::touch(l, enemies, fx);
-        }
-        Self::touch(p, enemies, fx)
-    }
-
-    fn touch(p: &mut Player, enemies: &mut [Enemy], fx: &mut Fx) -> bool {
+        let Game { enemies, p, fx, .. } = self;
         let pr = p.hurt_rect();
         let mut hurt = false;
         for e in enemies.iter_mut() {
@@ -1926,10 +1844,8 @@ impl Game {
     }
 
     fn update_picks(&mut self, dt: f32) {
-        let Game { picks, p, fx, level, score, olives, luc, .. } = self;
+        let Game { picks, p, fx, level, score, olives, .. } = self;
         let pr = Rect::new(p.b.x - 4.0, p.b.y, p.b.w + 8.0, p.b.h);
-        // Luc ramasse aussi : tout profite à Gopal.
-        let lr = luc.as_ref().map(|l| Rect::new(l.b.x - 4.0, l.b.y, l.b.w + 8.0, l.b.h));
         let (cx, top) = (p.b.cx(), p.b.y - 8.0);
         for k in picks.iter_mut() {
             if k.fall {
@@ -1944,7 +1860,7 @@ impl Game {
                 }
             }
             let at = vec2(k.x, k.y);
-            if !pr.contains(at) && !lr.map_or(false, |r| r.contains(at)) {
+            if !pr.contains(at) {
                 continue;
             }
             k.dead = true;
@@ -1959,7 +1875,7 @@ impl Game {
                         fx.play("pick");
                     }
                 }
-                PickKind::Joint => {
+                PickKind::Fumette => {
                     p.fumette = FUMETTE;
                     fx.pop(cx, top, "BONUS FUMETTE !", GREEN);
                     fx.play("fumette");
@@ -1994,7 +1910,7 @@ impl Game {
         picks.retain(|k| !k.dead);
     }
 
-    /// Renvoie vrai si Gopal a pris un coup de patte.
+    /// Renvoie vrai si le joueur a pris un coup de patte.
     fn update_boss(&mut self, wdt: f32) -> bool {
         if self.stage == 2 {
             return self.update_camille(wdt);
@@ -2004,13 +1920,13 @@ impl Game {
                 self.boss = Some(Boss::new(ARENA_X));
                 self.p.check = (ARENA_X + 40.0, FLOOR - PH);
                 self.banner = ("ACAB LE DESTRUCTEUR".to_string(), 3.0);
-                self.fx.sfx.music(Some(1));
+                self.fx.sfx.music(Some(Music::Acab));
                 self.fx.play("miaou");
             }
             return false;
         }
         let mut hurt = false;
-        let Game { boss, p, shots, fx, enemies, luc, luc_hit, .. } = self;
+        let Game { boss, p, shots, fx, enemies, .. } = self;
         let b = boss.as_mut().unwrap();
         b.update(wdt, p.b.cx(), p.b.cy(), shots, fx);
         if b.state == BState::Fight {
@@ -2018,9 +1934,6 @@ impl Game {
             let mut stomp = false;
             for paw in b.paws.iter_mut() {
                 let r = paw.rect();
-                if paw.visible() && paw.dangerous() && luc.as_ref().map_or(false, |l| l.hurt_rect().overlaps(&r)) {
-                    *luc_hit = true;
-                }
                 if !paw.visible() || !pr.overlaps(&r) {
                     continue;
                 }
@@ -2080,7 +1993,7 @@ impl Game {
                 self.camille = Some(Camille::new(ARENA_X));
                 self.p.check = (ARENA_X + 40.0, FLOOR - PH);
                 self.banner = ("CAMILLE LA GÉANTE".to_string(), 3.0);
-                self.fx.sfx.music(Some(3));
+                self.fx.sfx.music(Some(Music::Camille));
                 self.fx.play("teleport");
             }
             return false;
@@ -2127,6 +2040,10 @@ impl Game {
         };
         match f {
             10 => return Some("01-titre"),
+            11 => {
+                self.state = State::SelectHero;
+                return Some("01-selection-gopal");
+            }
             12 => self.start(),
             60 => self.test_prone = true,
             71 => self.test_prone = false,
@@ -2156,11 +2073,15 @@ impl Game {
             }
             180 => self.p.trick = Some((2, 0.0)),
             192 => return Some("04-trottinette"),
+            193 => {
+                self.state = State::SelectHero;
+                self.p.hero = Hero::Luc;
+                return Some("04-selection-luc");
+            }
             194 => {
+                self.start();
+                self.banner.1 = 0.0;
                 tp(self, 139.0);
-                self.p.glouglou = 0.0;
-                self.p.scooter = false;
-                self.cheat_luc = true;
             }
             196 => {
                 self.p.take_weapon(Weapon::Flamme);
@@ -2179,7 +2100,7 @@ impl Game {
             901 => {
                 self.cheat_from = self.state;
                 self.state = State::Cheats;
-                self.cheat_sel = 3;
+                self.cheat_sel = 2;
                 self.cheat_w1 = Some(Weapon::Flamme);
                 self.cheat_w2 = Some(Weapon::Sardine);
                 self.cheat_lock = true;
@@ -2220,9 +2141,200 @@ impl Game {
             }
             1520 => return Some("20-camille-ko"),
             1700 => return Some("21-victoire"),
-            1702 => return Some("FIN"),
+            1702 => {
+                self.p.hero = Hero::Luc;
+                self.confirm_hero();
+            }
+            1822 => return Some("22-forcalquier"),
+            1990 => return Some("23-transformation"),
+            2068 => return Some("24-combat"),
+            2458 => return Some("25-quenelle"),
+            2545 => {
+                self.p.hero = Hero::Gopal;
+                self.confirm_hero();
+            }
+            2617 => return Some("26-promenade"),
+            2750 => return Some("27-lunettes"),
+            2922 => return Some("28-sauvetage"),
+            3310 => return Some("29-yellow"),
+            3520 => return Some("30-envol"),
+            3628 => {
+                self.state = State::SelectHero;
+                self.p.hero = Hero::Sony;
+                return Some("31-selection-sony");
+            }
+            3629 => self.confirm_hero(),
+            3701 => return Some("32-bordeaux"),
+            4085 => return Some("33-tram"),
+            4349 => return Some("34-sony"),
+            4505 => return Some("35-course"),
+            4592 => return Some("FIN"),
             _ => {}
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(hero: Hero) -> Game {
+        let mut g = Game::new(Sfx::default(), true);
+        g.p.hero = hero;
+        g.start();
+        g
+    }
+
+    #[test]
+    fn completing_or_skipping_each_intro_preserves_the_hero_and_stage() {
+        for hero in Hero::PLAYABLE {
+            for skip in [false, true] {
+                let mut g = Game::new(Sfx::default(), true);
+                assert_eq!(g.fx.sfx.current_music(), Some(Music::Menu));
+                g.p.hero = hero;
+                g.cheat_stage = 2;
+                g.confirm_hero();
+                assert_eq!(g.fx.sfx.current_music(), Some(Music::Intro(hero)));
+                assert!(g.state == State::Intro);
+                assert_eq!(g.state_t, 0.0);
+                g.state_t = hero.intro_duration() - 0.1;
+                g.update_intro(false);
+                assert!(g.state == State::Intro);
+                if !skip {
+                    g.state_t = hero.intro_duration();
+                }
+                g.update_intro(skip);
+                assert!(g.state == State::Play);
+                assert_eq!(g.fx.sfx.current_music(), Some(Music::Level));
+                assert_eq!(g.p.hero, hero);
+                assert_eq!(g.stage, 2);
+                assert_eq!(g.state_t, 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn selection_cycles_through_playable_heroes() {
+        assert_eq!(Hero::Gopal.cycle(true), Hero::Luc);
+        assert_eq!(Hero::Luc.cycle(true), Hero::Sony);
+        assert_eq!(Hero::Sony.cycle(true), Hero::Gopal);
+        assert_eq!(Hero::Gopal.cycle(false), Hero::Sony);
+    }
+
+    #[test]
+    fn sony_can_hover_steer_shoot_and_land() {
+        for fps in [30, 60, 120] {
+            let mut g = game(Hero::Sony);
+            g.p.b.on_ground = true;
+            let dt = 1.0 / fps as f32;
+            for frame in 0..fps {
+                g.update_player(dt, Input { jump_p: frame == 0, jump_h: true, ..Default::default() });
+            }
+            assert!(g.p.flying && g.p.b.vy == 0.0);
+            let altitude = g.p.b.y;
+            assert!(altitude < FLOOR - PH - 40.0);
+            for _ in 0..fps / 3 {
+                g.update_player(dt, Input { jump_h: true, u: true, r: true, fire: true, ..Default::default() });
+            }
+            assert!(g.p.b.y < altitude && g.p.b.vx > 0.0 && !g.shots.is_empty());
+            for _ in 0..fps / 2 {
+                g.update_player(dt, Input { jump_h: true, d: true, ..Default::default() });
+            }
+            assert!(g.p.flying && g.p.b.vy > 0.0);
+            for _ in 0..fps {
+                g.update_player(dt, Input::default());
+            }
+            assert!(!g.p.flying && g.p.b.on_ground);
+        }
+    }
+
+    #[test]
+    fn collecting_a_leaf_activates_fumette_in_both_stages() {
+        let mut g = game(Hero::Gopal);
+        for stage in [1, 2] {
+            g.start_stage(stage);
+            let leaf = g.picks.iter().find(|k| k.kind == PickKind::Fumette).unwrap();
+            let (x, y) = (leaf.x, leaf.y);
+            g.p.b.x = x - PW * 0.5;
+            g.p.b.y = y - PH * 0.5;
+            g.update_picks(0.0);
+            assert_eq!(g.p.fumette, FUMETTE);
+            assert_eq!(g.mult(), 2);
+            assert!(!g.picks.iter().any(|k| k.kind == PickKind::Fumette && k.x == x && k.y == y));
+        }
+    }
+
+    #[test]
+    fn title_music_returns_after_levels_and_bosses() {
+        let mut g = game(Hero::Gopal);
+        for (stage, theme) in [(1, Music::Acab), (2, Music::Camille)] {
+            g.start_stage(stage);
+            assert_eq!(g.fx.sfx.current_music(), Some(Music::Level));
+            g.p.b.x = ARENA_X + 64.0;
+            g.update_boss(0.0);
+            assert_eq!(g.fx.sfx.current_music(), Some(theme));
+            g.return_to_title();
+            assert!(g.on_title());
+            assert_eq!(g.fx.sfx.current_music(), Some(Music::Menu));
+        }
+    }
+
+    #[test]
+    fn luc_keeps_his_identity_after_respawn_and_stage_change() {
+        let mut g = game(Hero::Luc);
+        assert_eq!(g.p.hero, Hero::Luc);
+        g.respawn();
+        assert_eq!(g.p.hero, Hero::Luc);
+        g.next_stage();
+        assert_eq!(g.p.hero, Hero::Luc);
+    }
+
+    #[test]
+    fn gopal_jumps_higher_on_foot_and_on_scooter() {
+        let height = |hero, scooter| {
+            let mut g = game(hero);
+            g.p.scooter = scooter;
+            g.p.b.on_ground = true;
+            let mut peak = 0.0_f32;
+            for frame in 0..90 {
+                let input = Input { jump_p: frame == 0, jump_h: true, ..Default::default() };
+                g.update_player(1.0 / 60.0, input);
+                peak = peak.max(FLOOR - g.p.b.bottom());
+            }
+            assert!(g.p.b.on_ground);
+            peak
+        };
+        for scooter in [false, true] {
+            let luc = height(Hero::Luc, scooter);
+            assert!(luc > 55.0);
+            assert!(height(Hero::Gopal, scooter) > 1.6 * luc);
+        }
+    }
+
+    #[test]
+    fn luc_fires_fifty_percent_faster_with_every_weapon() {
+        let bursts = |hero, weapon, fps| {
+            let mut g = game(hero);
+            g.p.weapon = weapon;
+            g.p.locked = true;
+            let mut count = 0;
+            for _ in 0..fps * 10 {
+                g.update_player(1.0 / fps as f32, Input { fire: true, ..Default::default() });
+                if !g.shots.is_empty() {
+                    count += 1;
+                    g.shots.clear();
+                }
+            }
+            count
+        };
+        for weapon in Weapon::ALL {
+            for fps in [30, 60, 120] {
+                let gopal = bursts(Hero::Gopal, weapon, fps);
+                let luc = bursts(Hero::Luc, weapon, fps);
+                assert!(gopal > 0);
+                assert!((luc as f32 - 1.5 * gopal as f32).abs() <= 1.5, "{weapon:?} @ {fps}: {luc} / {gopal}");
+            }
+        }
     }
 }

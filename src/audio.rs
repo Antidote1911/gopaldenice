@@ -1,5 +1,6 @@
-//! Sons et musiques entièrement synthétisés au lancement (aucun fichier audio).
+//! Musiques du jeu et des cinématiques, bruitages et thèmes des boss synthétisés au lancement.
 
+use crate::game::Hero;
 use macroquad::audio::{load_sound_from_bytes, play_sound, stop_sound, PlaySoundParams, Sound};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
@@ -123,20 +124,53 @@ fn song(bpm: f32, melody: &[i32], roots: &[i32], lead: W) -> Syn {
     s
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Music {
+    Menu,
+    Level,
+    Acab,
+    Camille,
+    Intro(Hero),
+}
+
+impl Music {
+    fn volume(self, muted: bool) -> f32 {
+        if muted { return 0.0; }
+        match self {
+            Self::Menu => 0.48,
+            Self::Level => 0.37,
+            Self::Intro(_) => 0.55,
+            Self::Acab | Self::Camille => 0.30,
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct Sfx {
     sounds: HashMap<&'static str, Sound>,
-    musics: Vec<Sound>,
-    current: Option<usize>,
-    pub muted: bool,
+    musics: HashMap<Music, Sound>,
+    current: Option<Music>,
+    muted: bool,
     /// Mode test : aucun son.
     pub silent: bool,
 }
 
 impl Sfx {
     pub async fn load(silent: bool) -> Sfx {
-        let mut out = Sfx { sounds: HashMap::new(), musics: Vec::new(), current: None, muted: false, silent };
+        let mut out = Sfx { silent, ..Default::default() };
         if silent {
             return out;
+        }
+        for (track, bytes) in [
+            (Music::Menu, include_bytes!("../assets/musique/accueil.ogg").as_slice()),
+            (Music::Level, include_bytes!("../assets/musique/jeu.ogg").as_slice()),
+            (Music::Intro(Hero::Luc), include_bytes!("../assets/intro/luc.ogg").as_slice()),
+            (Music::Intro(Hero::Gopal), include_bytes!("../assets/intro/gopal.ogg").as_slice()),
+            (Music::Intro(Hero::Sony), include_bytes!("../assets/intro/sony.ogg").as_slice()),
+        ] {
+            if let Ok(sound) = load_sound_from_bytes(bytes).await {
+                out.musics.insert(track, sound);
+            }
         }
         let mut defs: Vec<(&'static str, Syn)> = Vec::new();
         let mut def = |name: &'static str, f: &dyn Fn(&mut Syn)| {
@@ -231,26 +265,11 @@ impl Sfx {
         }
 
         #[rustfmt::skip]
-        let level: [i32; 64] = [
-            69, 0, 72, 76, 0, 76, 74, 72,   76, 0, 0, 74, 72, 0, 69, 0,
-            65, 0, 69, 72, 0, 72, 69, 72,   74, 0, 72, 0, 69, 0, 0, 0,
-            67, 0, 72, 76, 0, 76, 79, 76,   74, 0, 76, 0, 72, 0, 0, 0,
-            71, 0, 74, 79, 0, 79, 77, 74,   76, 74, 71, 67, 71, 0, 68, 0,
-        ];
-        #[rustfmt::skip]
         let boss: [i32; 64] = [
             76, 0, 76, 79, 0, 76, 75, 76,   72, 0, 72, 76, 0, 72, 71, 72,
             74, 0, 74, 78, 0, 74, 73, 74,   71, 75, 78, 83, 0, 82, 83, 0,
             83, 0, 79, 76, 0, 79, 83, 0,    84, 0, 79, 76, 0, 79, 84, 0,
             86, 0, 81, 78, 0, 81, 86, 0,    87, 0, 83, 78, 75, 78, 83, 87,
-        ];
-        // Niveau 2 : synthwave en ré mineur, arpèges en dents de scie.
-        #[rustfmt::skip]
-        let futur: [i32; 64] = [
-            74, 77, 81, 77, 74, 77, 81, 86,   72, 76, 79, 76, 72, 76, 79, 84,
-            70, 74, 77, 74, 70, 74, 77, 82,   69, 73, 76, 81, 79, 76, 73, 69,
-            74, 0, 81, 0, 79, 0, 77, 76,      72, 0, 79, 0, 77, 0, 76, 74,
-            70, 0, 77, 0, 76, 74, 72, 70,     69, 0, 73, 76, 81, 0, 0, 0,
         ];
         #[rustfmt::skip]
         let camille: [i32; 64] = [
@@ -259,22 +278,19 @@ impl Sfx {
             86, 0, 81, 77, 0, 81, 86, 0,      84, 0, 79, 76, 0, 79, 84, 0,
             82, 0, 77, 74, 0, 77, 82, 0,      81, 0, 76, 73, 76, 81, 85, 88,
         ];
-        let songs = [
-            song(150.0, &level, &[45, 45, 41, 41, 48, 48, 43, 43], W::Sq),
-            song(172.0, &boss, &[40, 36, 38, 35], W::Saw),
-            song(128.0, &futur, &[38, 36, 34, 33], W::Saw),
-            song(176.0, &camille, &[41, 41, 43, 40], W::Sq),
-        ];
-        for s in &songs {
-            if let Ok(snd) = load_sound_from_bytes(&s.wav()).await {
-                out.musics.push(snd);
+        for (track, theme) in [
+            (Music::Acab, song(172.0, &boss, &[40, 36, 38, 35], W::Saw)),
+            (Music::Camille, song(176.0, &camille, &[41, 41, 43, 40], W::Sq)),
+        ] {
+            if let Ok(sound) = load_sound_from_bytes(&theme.wav()).await {
+                out.musics.insert(track, sound);
             }
         }
         out
     }
 
     pub fn play(&self, name: &str) {
-        if self.silent {
+        if self.silent || self.muted {
             return;
         }
         if let Some(s) = self.sounds.get(name) {
@@ -282,35 +298,35 @@ impl Sfx {
         }
     }
 
-    /// 0 = niveau 1, 1 = Acab, 2 = niveau 2, 3 = Camille, None = silence.
-    pub fn music(&mut self, which: Option<usize>) {
-        if which == self.current {
+    /// Une seule piste à la fois, y compris si on passe une cinématique.
+    pub fn music(&mut self, next: Option<Music>) {
+        if next == self.current {
             return;
         }
-        if let Some(m) = self.current.and_then(|c| self.musics.get(c)) {
-            stop_sound(m);
+        if let Some(sound) = self.current.and_then(|m| self.musics.get(&m)) {
+            stop_sound(sound);
         }
-        self.current = which;
-        self.start_music();
-    }
-
-    fn start_music(&self) {
-        if self.muted || self.silent {
-            return;
-        }
-        if let Some(m) = self.current.and_then(|c| self.musics.get(c)) {
-            play_sound(m, PlaySoundParams { looped: true, volume: 0.3 });
+        self.current = next;
+        if let Some(track) = next {
+            if let Some(sound) = self.musics.get(&track) {
+                let looped = !matches!(track, Music::Intro(_));
+                play_sound(sound, PlaySoundParams { looped, volume: track.volume(self.muted) });
+            }
         }
     }
 
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
-        if self.muted {
-            if let Some(m) = self.current.and_then(|c| self.musics.get(c)) {
-                stop_sound(m);
+        // La lecture continue à volume nul pour conserver la synchronisation.
+        if let Some(track) = self.current {
+            if let Some(sound) = self.musics.get(&track) {
+                macroquad::audio::set_sound_volume(sound, track.volume(self.muted));
             }
-        } else {
-            self.start_music();
         }
+    }
+
+    #[cfg(test)]
+    pub fn current_music(&self) -> Option<Music> {
+        self.current
     }
 }

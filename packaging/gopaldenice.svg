@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Gopal de Nice</title>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#ffcd00" stroke="#181411" stroke-width="6"/>
+  <g fill="#181411" transform="translate(9 0) skewX(-8)">
+    <path d="M104 44H83C76 30 49 34 46 58C43 84 70 91 82 75V70H64V54H104V96H89L87 89C61 109 22 91 24 59C26 12 91 5 104 44Z"/>
+    <path d="M21 111Q66 90 109 103L99 115Q70 103 21 111Z"/>
+  </g>
+</svg>

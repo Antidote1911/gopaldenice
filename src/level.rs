@@ -48,7 +48,7 @@ impl Weapon {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PickKind {
     Olive,
-    Joint,
+    Fumette,
     Bouteille,
     PanBagnat,
     Arme(Weapon),
@@ -172,7 +172,7 @@ const VIEUX_PORT: Data = Data {
     flyers: &[46, 70, 104, 143, 183, 228, 236, 264],
     couriers: &[(27, W::Pastis), (108, W::Sardine), (154, W::Petanque), (182, W::Flamme), (212, W::Sardine), (250, W::Pastis), (293, W::Petanque)],
     picks_ground: &[(P::Bouteille, 62), (P::Trott, 82), (P::Trott, 188), (P::PanBagnat, 232), (P::PanBagnat, 291), (P::Bouteille, 296)],
-    picks_plat: &[(P::Joint, 47, 7), (P::Joint, 113, 10), (P::PanBagnat, 122, 13), (P::Bouteille, 166, 7), (P::Joint, 235, 7), (P::PanBagnat, 286, 10)],
+    picks_plat: &[(P::Fumette, 47, 7), (P::Fumette, 113, 10), (P::PanBagnat, 122, 13), (P::Bouteille, 166, 7), (P::Fumette, 235, 7), (P::PanBagnat, 286, 10)],
     olive_rows: &[
         (8, 5, 10.0), (28, 4, 58.0), (35, 6, 10.0), (44, 4, 58.0), (66, 5, 10.0), (73, 6, 10.0), (101, 8, 10.0), (128, 4, 58.0),
         (136, 8, 10.0), (160, 5, 58.0), (176, 8, 10.0), (190, 4, 58.0), (216, 8, 10.0), (230, 4, 58.0), (256, 5, 10.0), (275, 4, 58.0),
@@ -207,7 +207,7 @@ const MARSEILLE_2099: Data = Data {
     flyers: &[36, 62, 96, 128, 170, 205, 240, 270],
     couriers: &[(25, W::Pastis), (100, W::Flamme), (147, W::Sardine), (192, W::Petanque), (230, W::Flamme), (268, W::Sardine), (293, W::Pastis)],
     picks_ground: &[(P::Trott, 41), (P::PanBagnat, 121), (P::Trott, 170), (P::PanBagnat, 240), (P::Bouteille, 275), (P::PanBagnat, 297)],
-    picks_plat: &[(P::Joint, 49, 7), (P::PanBagnat, 109, 6), (P::Bouteille, 151, 8), (P::Joint, 223, 7), (P::PanBagnat, 286, 7)],
+    picks_plat: &[(P::Fumette, 49, 7), (P::PanBagnat, 109, 6), (P::Bouteille, 151, 8), (P::Fumette, 223, 7), (P::PanBagnat, 286, 7)],
     olive_rows: &[
         (6, 6, 10.0), (26, 4, 58.0), (31, 6, 10.0), (53, 6, 10.0), (61, 4, 10.0), (86, 3, 58.0), (91, 8, 10.0), (104, 4, 74.0),
         (119, 10, 10.0), (140, 4, 58.0), (161, 10, 10.0), (176, 4, 58.0), (196, 8, 10.0), (233, 8, 10.0), (263, 6, 10.0),

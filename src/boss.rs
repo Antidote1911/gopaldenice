@@ -40,6 +40,9 @@ impl Paw {
     fn new(home: f32) -> Paw {
         Paw { x: 0.0, y: FLOOR, mode: PawMode::Hidden, t: 0.0, delay: 0.0, home, from: (0.0, 0.0) }
     }
+    fn advance(&self, ax: f32) -> f32 {
+        if self.visible() { (ax + 285.0 - self.x).clamp(0.0, 255.0) * 0.72 } else { 0.0 }
+    }
     pub fn flat(&self) -> bool {
         matches!(self.mode, PawMode::SwipeWarn | PawMode::Swipe | PawMode::SwipeRest)
     }
@@ -59,6 +62,9 @@ impl Paw {
     /// Patte en action (donc attaquable) ; faux quand elle est au repos.
     pub fn visible(&self) -> bool {
         self.mode != PawMode::Hidden
+    }
+    pub fn tremor(&self, clock: f32) -> f32 {
+        if self.mode == PawMode::Lock { (clock * 70.0).sin() * 1.5 } else { 0.0 }
     }
     pub fn claws(&self) -> bool {
         matches!(self.mode, PawMode::Lock | PawMode::Fall | PawMode::Swipe | PawMode::SwipeWarn)
@@ -125,10 +131,16 @@ impl Boss {
         b
     }
 
-    /// Décalage horizontal du chat (il entre par la droite).
+    /// Acab accompagne la patte la plus avancée avec tout son poids.
+    /// Les appuis au repos suivent le corps et ne pilotent jamais son déplacement.
+    fn advance(&self) -> f32 {
+        self.paws[0].advance(self.ax).max(self.paws[1].advance(self.ax))
+    }
+
+    /// Même décalage pour le rendu, le point faible et la limite de déplacement.
     pub fn off(&self) -> f32 {
         let k = 1.0 - self.rise;
-        k * k * 300.0
+        k * k * 300.0 - self.advance()
     }
 
     /// Tête : (centre x, centre y, rayon). C'est le point faible.
@@ -140,6 +152,11 @@ impl Boss {
             96.0 + (self.clock * 1.7).sin() * 3.0 + self.mouth * 4.0,
             44.0,
         )
+    }
+
+    /// La mâchoire se referme entre les tirs sans déplacer le point faible.
+    pub fn jaw_open(&self) -> bool {
+        self.mouth > 0.4 && (self.spit_t < 0.12 || self.spit_t > 0.28)
     }
 
     /// Gopal ne peut pas aller plus à droite : le corps du chat fait mur.
@@ -248,15 +265,18 @@ impl Boss {
                 self.spit_n -= 1;
                 self.spit_t = 0.4;
                 let (hx, hy, _) = self.head();
-                shots.push(Shot::new(ShotKind::Poil, hx - 40.0, hy + 22.0, -rand::gen_range(50.0, 210.0), -rand::gen_range(20.0, 110.0)));
+                shots.push(Shot::new(ShotKind::Poil, hx - 21.0, hy + 24.0, -rand::gen_range(50.0, 210.0), -rand::gen_range(20.0, 110.0)));
                 fx.play("boule");
             }
         } else {
             self.mouth = (self.mouth - dt * 3.0).max(0.0);
         }
 
-        for paw in self.paws.iter_mut() {
-            let home = ax + paw.home;
+        // Pendant une double frappe, la première patte revient sous l'épaule
+        // déplacée par la seconde, sans tirer le corps en arrière.
+        let offsets = self.paws.each_ref().map(|p| p.advance(ax));
+        for (i, paw) in self.paws.iter_mut().enumerate() {
+            let home = ax + paw.home - offsets[1 - i];
             match paw.mode {
                 PawMode::Hidden => {
                     if paw.delay > 0.0 {
@@ -331,7 +351,8 @@ impl Boss {
                     if rand::gen_range(0.0, 1.0) < dt * 40.0 {
                         fx.burst(paw.x + 20.0, FLOOR - 2.0, 2, Color::from_rgba(220, 200, 170, 255), 60.0);
                     }
-                    if paw.x < ax + 48.0 {
+                    if paw.x <= ax + 48.0 {
+                        paw.x = ax + 48.0;
                         paw.mode = PawMode::SwipeRest;
                         paw.t = 0.0;
                     }
@@ -376,5 +397,43 @@ impl Boss {
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slam_moves_body_and_weak_point_together() {
+        let mut b = Boss::new(4800.0);
+        b.rise = 1.0;
+        b.park_paws();
+        let head = b.head().0;
+        let wall = b.wall_x();
+        b.paws[0].mode = PawMode::Fall;
+        b.paws[0].x = b.ax + 30.0;
+        b.park_paws();
+        let shift = head - b.head().0;
+        assert!(shift > 170.0 && shift < 190.0);
+        assert!((wall - b.wall_x() - shift).abs() < 0.01);
+        assert!((b.paws[1].x - b.ax - b.paws[1].home + shift).abs() < 0.01);
+        b.reset_attacks();
+        assert_eq!(b.head().0, head);
+        assert_eq!(b.wall_x(), wall);
+    }
+
+    #[test]
+    fn double_slam_uses_the_farthest_paw_only() {
+        let mut b = Boss::new(4800.0);
+        b.rise = 1.0;
+        b.paws[0].mode = PawMode::Rest;
+        b.paws[0].x = b.ax + 80.0;
+        let offset = b.off();
+        b.paws[1].mode = PawMode::Track;
+        b.paws[1].x = b.ax + 120.0;
+        assert_eq!(b.off(), offset);
+        b.paws.swap(0, 1);
+        assert_eq!(b.off(), offset);
     }
 }

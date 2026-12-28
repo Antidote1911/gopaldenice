@@ -46,13 +46,21 @@ fn conf() -> Conf {
     }
 }
 
-#[macroquad::main(conf)]
-async fn main() {
+fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("Gopal de Nice {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    macroquad::Window::from_config(conf(), run());
+}
+
+async fn run() {
     // Mode test : GOPAL_TEST=<dossier> joue un scénario, enregistre des captures et quitte.
     let test_dir = std::env::var("GOPAL_TEST").ok();
     let test = test_dir.is_some();
     rand::srand(if test { 7 } else { macroquad::miniquad::date::now() as u64 });
 
+    let art = gfx::Art::load();
     let font = load_ttf_font_from_bytes(include_bytes!("../assets/font.ttf")).expect("police");
     let titre = Texture2D::from_file_with_format(include_bytes!("../assets/titre.png"), Some(ImageFormat::Png));
     titre.set_filter(FilterMode::Linear);
@@ -80,7 +88,14 @@ async fn main() {
 
     loop {
         frame += 1;
-        let dt = if test { 1.0 / 60.0 } else { get_frame_time().min(1.0 / 30.0) };
+        let dt = if test {
+            1.0 / 60.0
+        } else if game.state == game::State::Intro {
+            // Le temps de la cinématique suit la musique même sur une machine lente.
+            get_frame_time()
+        } else {
+            get_frame_time().min(1.0 / 30.0)
+        };
         let shot = if test { game.test_script(frame) } else { None };
         if is_key_pressed(KeyCode::F) || is_key_pressed(KeyCode::F11) {
             fullscreen = !fullscreen;
@@ -88,7 +103,7 @@ async fn main() {
         }
         pad::update();
         game.update(dt);
-        gfx::draw_scene(&game, &rt);
+        gfx::draw_scene(&art, &game, &rt);
 
         // Mise à l'échelle vers la fenêtre, avec les effets des bonus.
         set_default_camera();
@@ -128,8 +143,7 @@ async fn main() {
             draw_rectangle(ox, oy, VW * s, VH * s, Color::new(1.0, 0.8, 0.1, 0.08 * game.p.glouglou.min(1.0)));
         }
         if game.on_title() {
-            // Écran de démarrage : le logo GOPAL plein cadre.
-            draw_texture_ex(&titre, ox, oy, WHITE, DrawTextureParams { dest_size: Some(vec2(VW * s, VH * s)), ..Default::default() });
+            gfx::draw_title(&art, &titre, game.time, ox, oy, s);
         }
         gfx::draw_texts(&game, &gfx::Txt { font: &font, ox, oy, s });
         // Bandes noires si la fenêtre n'est pas en 16:9.

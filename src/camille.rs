@@ -1,4 +1,4 @@
-//! Camille : fille géante châtain clair, boss du niveau 2 (Marseille 2099).
+//! Camille : géante en guenilles, boss du niveau 2 (Marseille 2099).
 //! Debout à droite de l'arène, tournée vers Gopal, elle lui jette des crottes :
 //! lancers visés, pluie de crottes, piétinement (onde de choc) et crotte géante qui éclate.
 //! Son point faible est la tête ; le corps encaisse sans dégâts.
@@ -11,6 +11,8 @@ use std::f32::consts::PI;
 
 /// Gravité appliquée aux crottes (voir `Game::update_shots`).
 pub const CROTTE_GRAV: f32 = 400.0;
+pub const CROTTE_RADIUS: f32 = 14.0;
+pub const CROTTE_XL_RADIUS: f32 = 30.0;
 
 /// Angles du bras lanceur (radians, repère écran) : pendant, armé en arrière le long du corps,
 /// lâcher par en dessous vers l'avant (lancer en cloche, le bras ne passe jamais devant le visage).
@@ -130,17 +132,28 @@ impl Camille {
         (x, y, 28.0 * self.scale)
     }
 
-    /// Épaule du bras lanceur (son bras droit, côté Gopal).
-    pub fn shoulder(&self) -> (f32, f32) {
+    /// Épaule et main dans le repère du buste, avant son inclinaison.
+    pub fn arm_pose(&self, back: bool) -> (Vec2, Vec2) {
         let (sx, sy) = self.sway();
-        self.to_world(-24.0 + sx, -120.0 + sy)
+        let shoulder = vec2(sx + if back { 20.0 } else { -24.0 }, sy - 120.0);
+        let base = if back { PI / 2.0 - 0.15 } else { self.arm };
+        let up = 1.5 * PI - 0.6;
+        let angle = base + (up - base) * self.arms_up + self.lean * 0.32
+            + if back { 0.25 * self.arms_up } else { 0.0 };
+        (shoulder, shoulder + Vec2::from_angle(angle) * ARM_LEN)
     }
 
-    /// Main du bras lanceur.
-    pub fn hand(&self) -> (f32, f32) {
-        let (x, y) = self.shoulder();
-        let l = ARM_LEN * self.scale;
-        (x + self.arm.cos() * l, y + self.arm.sin() * l)
+    /// Même centre pour le sprite tenu et le départ du tir.
+    pub fn held(&self, back: bool) -> Vec2 {
+        let (_, hand) = self.arm_pose(back);
+        hand + if self.act == Act::Big { vec2(-19.0, -4.0) } else { vec2(0.0, -9.0) }
+    }
+
+    fn release(&self, back: bool) -> (f32, f32) {
+        let local = self.held(back);
+        let v = Vec2::from_angle(-self.lean * 0.32).rotate(local + vec2(0.0, 66.0));
+        let (x, y) = self.feet();
+        (x + v.x * self.scale, y + (v.y - 66.0) * self.scale)
     }
 
     /// Gopal ne peut pas aller plus à droite : les jambes de Camille font mur.
@@ -226,7 +239,7 @@ impl Camille {
 
     /// Lancer en cloche qui retombe sur `tx` (au sol) en `time` secondes.
     fn lob(&self, kind: ShotKind, from: (f32, f32), tx: f32, time: f32) -> Shot {
-        let ty = FLOOR - 8.0;
+        let ty = FLOOR - if kind == ShotKind::CrotteXL { CROTTE_XL_RADIUS } else { CROTTE_RADIUS };
         let vx = (tx - from.0) / time;
         let vy = (ty - from.1 - 0.5 * CROTTE_GRAV * time * time) / time;
         Shot::new(kind, from.0, from.1, vx, vy)
@@ -323,7 +336,7 @@ impl Camille {
                     self.mouth = 1.0;
                     if !self.done && self.arm >= ARM_RELEASE {
                         self.done = true;
-                        let from = self.hand();
+                        let from = self.release(false);
                         for i in 0..n {
                             let spread = (i as f32 - (n as f32 - 1.0) / 2.0) * 46.0;
                             let time = 0.95 + i as f32 * 0.12;
@@ -351,9 +364,9 @@ impl Camille {
                         self.rain.push((0.5 + i as f32 * 0.16, x));
                     }
                     // Une crotte dans chaque main, lancées vers le ciel pour le spectacle.
-                    let (sx, sy) = self.shoulder();
                     for d in [-1.0f32, 1.0] {
-                        let mut s = Shot::new(ShotKind::Crotte, sx + d * 10.0, sy - 50.0, d * 30.0, -520.0);
+                        let (x, y) = self.release(d > 0.0);
+                        let mut s = Shot::new(ShotKind::Crotte, x, y, d * 30.0, -520.0);
                         s.life = 1.2;
                         shots.push(s);
                     }
@@ -390,10 +403,10 @@ impl Camille {
                     self.mouth = 0.5;
                 } else if !self.done {
                     self.done = true;
+                    let from = self.release(false);
                     self.lean = 0.8;
                     self.arms_up = 0.3;
-                    let (hx, hy, _) = self.head();
-                    shots.push(self.lob(ShotKind::CrotteXL, (hx - 60.0 * self.scale, hy - 20.0 * self.scale), px, 1.25));
+                    shots.push(self.lob(ShotKind::CrotteXL, from, px, 1.05));
                     fx.play("lance");
                     let (hx, hy, _) = self.head();
                     fx.pop(hx - 80.0, hy - 6.0, "LA GROSSE !", Color::from_rgba(255, 170, 220, 255));
@@ -403,6 +416,28 @@ impl Camille {
                     self.lean += (0.0 - self.lean) * ease(0.06);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projectile_base_reaches_the_floor_at_the_target() {
+        let mut c = Camille::new(0.0);
+        for (act, kind, duration) in [
+            (Act::Throw(1), ShotKind::Crotte, 0.95),
+            (Act::Big, ShotKind::CrotteXL, 1.05),
+        ] {
+            c.act = act;
+            c.arms_up = if act == Act::Big { 1.0 } else { 0.0 };
+            c.arm = ARM_RELEASE;
+            let shot = c.lob(kind, c.release(false), 80.0, duration);
+            let y = shot.y + shot.vy * duration + 0.5 * CROTTE_GRAV * duration * duration;
+            assert!((shot.x + shot.vx * duration - 80.0).abs() < 0.001);
+            assert!((y + shot.r - FLOOR).abs() < 0.001);
         }
     }
 }
