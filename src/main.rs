@@ -37,26 +37,26 @@ void main() {
     gl_FragColor = vec4(texture2D(Texture, uv).rgb, 1.0);
 }";
 
-fn conf() -> Conf {
-    Conf {
-        window_title: "Gopal de Nice — Panique à Marseille".to_string(),
-        window_width: 1440,
-        window_height: 810,
-        ..Default::default()
-    }
-}
-
 fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("Gopal de Nice {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    macroquad::Window::from_config(conf(), run());
+    // Les captures automatiques gardent une fenêtre de taille fixe.
+    let test_dir = std::env::var("GOPAL_TEST").ok();
+    let fullscreen = test_dir.is_none();
+    let config = Conf {
+        window_title: "Gopal de Nice — Panique à Marseille".to_string(),
+        window_width: 1440,
+        window_height: 810,
+        fullscreen,
+        ..Default::default()
+    };
+    macroquad::Window::from_config(config, run(test_dir, fullscreen));
 }
 
-async fn run() {
+async fn run(test_dir: Option<String>, mut fullscreen: bool) {
     // Mode test : GOPAL_TEST=<dossier> joue un scénario, enregistre des captures et quitte.
-    let test_dir = std::env::var("GOPAL_TEST").ok();
     let test = test_dir.is_some();
     rand::srand(if test { 7 } else { macroquad::miniquad::date::now() as u64 });
 
@@ -84,7 +84,6 @@ async fn run() {
     }
     show_mouse(false);
     let mut frame = 0u32;
-    let mut fullscreen = false;
 
     loop {
         frame += 1;

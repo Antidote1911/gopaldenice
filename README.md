@@ -14,7 +14,9 @@ Gopal voulait juste rentrer à Nice. Il a pris une trottinette, un lance-olives 
 
 Appuie sur **Entrée**, choisis ton personnage avec **← →** et valide avec **Entrée**. Gopal saute très haut, Luc tire 50 % plus vite et Sony vole sur un balai. Nolanouille travaille encore son entrée.
 
-Les **flèches** servent à courir et à viser. **Espace** pour sauter, **X** pour tirer, **B** pour changer d’arme et **V** pour les figures en trottinette. Avec Sony, maintiens **Espace** et ajuste l’altitude avec **↑ ↓**. **P** met en pause, **M** coupe le son et **F** passe en plein écran. La manette fonctionne aussi.
+Le jeu démarre en plein écran. **F** ou **F11** permet de passer en mode fenêtre et de revenir en plein écran.
+
+Les **flèches** servent à courir et à viser. **Espace** pour sauter, **X** pour tirer, **B** pour changer d’arme et **V** pour les figures en trottinette. Avec Sony, maintiens **Espace** et ajuste l’altitude avec **↑ ↓**. **P** met en pause et **M** coupe le son. La manette fonctionne aussi.
 
 ## Compiler et publier
 
